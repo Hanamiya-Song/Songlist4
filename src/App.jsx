@@ -188,11 +188,11 @@ export default function App() {
 
   // ── GAS call ───────────────────────────────────────────────────────────────
   const callGAS = useCallback(async (params, loading = false) => {
-    params.password = sessionStorage.getItem('adminPassword') || '';
+    params.password = localStorage.getItem('adminPassword') || '';
     if (loading) setIsLoading(true);
     const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests'];
     if (adminActions.includes(params.action)) {
-      params.password = sessionStorage.getItem('adminPassword') || '';
+      params.password = localStorage.getItem('adminPassword') || '';
     }
     try {
       return await fetchJSONP(`${GAS_URL}?${new URLSearchParams(params)}`);
@@ -267,6 +267,28 @@ export default function App() {
 
   // ── effects ────────────────────────────────────────────────────────────────
   useEffect(() => { fetchData(); }, []);
+  
+  useEffect(() => {
+    const savedPass = localStorage.getItem('adminPassword');
+    const savedAdmin = localStorage.getItem('isAdminLoggedIn') === 'true';
+  
+    if (savedAdmin && savedPass) {
+      // サーバーに問い合わせてパスワードが今も有効か確認
+      callGAS({ action: 'verifyAuth' }).then((res) => {
+        if (res?.success) {
+          setIsAdmin(true);
+          // 認証確認後すぐに同期
+          syncWithServer();
+          checkRequests();
+        } else {
+          // 無効なら自動でログアウト状態に
+          setIsAdmin(false);
+          localStorage.setItem('isAdminLoggedIn', 'false');
+          localStorage.removeItem('adminPassword');
+        }
+      });
+    }
+  }, []); // マウント時のみ実行
 
   useEffect(() => {
     localStorage.setItem('planned_setlist', JSON.stringify(setlist));
@@ -281,11 +303,14 @@ export default function App() {
   }, [syncWithServer]);
 
   useEffect(() => {
-    // リクエスト一覧は管理者だけポーリング
-    let reqI;
-    if (isAdmin) reqI = setInterval(checkRequests, 4000);
-    return () => clearInterval(reqI);
-  }, [isAdmin, checkRequests]);
+  // リクエスト一覧は管理者だけポーリング
+  let reqI;
+  if (isAdmin) {
+    checkRequests(); // ← これを追加（即時実行）
+    reqI = setInterval(checkRequests, 4000);
+  }
+  return () => clearInterval(reqI);
+}, [isAdmin, checkRequests]);
 
   // timer
   useEffect(() => {
@@ -378,7 +403,7 @@ export default function App() {
   const executeLogin = async () => {
     const pass = adminPassRef.current?.value;
     if (!pass) return;
-    sessionStorage.setItem('adminPassword', pass);
+    localStorage.setItem('adminPassword', pass);
     const res = await callGAS({ action: 'verifyAuth' }, true);
     if (res?.success) {
       setIsAdmin(true);
@@ -387,7 +412,7 @@ export default function App() {
       showToast('ログインしました', 'success');
       syncWithServer();
     } else {
-      sessionStorage.removeItem('adminPassword');
+      localStorage.removeItem('adminPassword');
       showToast('パスワードが違います', 'error');
       if (adminPassRef.current) adminPassRef.current.value = '';
     }
@@ -396,7 +421,7 @@ export default function App() {
   const handleLogout = () => {
     setIsAdmin(false);
     localStorage.setItem('isAdminLoggedIn', 'false');
-    sessionStorage.removeItem('adminPassword');
+    localStorage.removeItem('adminPassword');
     setIsMenuOpen(false);
     setCurrentView('music');
     // ログアウト後に曲リストを再取得して確実に表示
