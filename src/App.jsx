@@ -173,6 +173,7 @@ export default function App() {
   const [requestedSongs, setRequestedSongs] = useState([]); // 全員向け「リクエスト中」一覧 (曲名+アーティストのみ)
   const [popularity, setPopularity] = useState([]);
   const [popularityLoaded, setPopularityLoaded] = useState(false);
+  const [popularOpen, setPopularOpen] = useState(() => { try { return localStorage.getItem('popularPanelOpen') === 'true'; } catch { return false; } }); // 初期状態は閉じる。開閉は保存する
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [random20, setRandom20]     = useState([]);
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
@@ -870,11 +871,19 @@ export default function App() {
               <div className="result-count">{filteredSongs.length} 曲</div>
             </div>
 
-            {/* 人気リクエスト TOP10 (リスナーにも表示。今後のリクエストから集計) */}
+            {/* 人気リクエスト TOP10 (リスナーにも表示。今後のリクエストから集計。初期状態は閉じる) */}
             <div className="panel panel--accent popular-panel">
-              <div className="panel__header">
+              <button
+                type="button"
+                className="panel__header popular-header"
+                onClick={() => setPopularOpen((prev) => { const next = !prev; try { localStorage.setItem('popularPanelOpen', String(next)); } catch { /* ignore */ } return next; })}
+                aria-expanded={popularOpen}
+              >
                 <span className="panel__title">人気リクエスト TOP10</span>
-              </div>
+                <span className="popular-toggle" aria-hidden="true">{popularOpen ? '▲' : '▼'}</span>
+              </button>
+              {popularOpen && (
+                <>
               <p className="popular-note">今後のリクエストから集計しています</p>
               {!popularityLoaded ? (
                 <p className="empty-inline popular-empty">読み込み中…</p>
@@ -897,6 +906,8 @@ export default function App() {
                     </button>
                   ))}
                 </div>
+              )}
+                </>
               )}
             </div>
 
