@@ -152,13 +152,13 @@ a { color: inherit; }
   display: block;
   background: transparent;
 }
-/* たまに瞬きする (目の位置を肌色のバーで一瞬だけ覆う) */
+/* たまに瞬きする (目の位置を肌色のバーで一瞬だけ覆う) — 横向きv2では目は左側 */
 .character__blink {
   position: absolute;
-  left: 22%;
-  right: 22%;
-  top: 32%;
-  height: 7%;
+  left: 9%;
+  right: 72%;
+  top: 29%;
+  height: 6%;
   background: #f7d8e3;
   border-radius: 2px;
   opacity: 0;
@@ -166,7 +166,7 @@ a { color: inherit; }
   animation: charBlink 5s infinite;
 }
 .character__acc { position: absolute; pointer-events: none; }
-.character__acc--santa { top: -2px; left: -4px; width: 34px; transform: rotate(-8deg); }
+.character__acc--santa { top: -3px; left: 0; width: 36px; transform: rotate(-8deg); }
 .character__acc--witch { top: -2px; left: 0; width: 36px; }
 .character__acc--straw { top: 0; left: 0; width: 38px; }
 .character__acc--sakura { top: 2px; left: 0; width: 38px; }
