@@ -133,25 +133,8 @@ a { color: inherit; }
 /* Logo */
 .logo { display: flex; flex-direction: column; gap: 1px; }
 
-/* ── Logo + character ─────────────────────────────────────────────────────── */
+/* ── Logo ─────────────────────────────────────────────────────────────────── */
 .logo-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
-
-/* ── Character sprite (ユーザーの歩行ドット絵GIF・ロゴの右側) ─────────────── */
-/* GIF自体がアニメーションするのでCSSでのコマ切替は不要。その場で歩く。 */
-.character {
-  position: relative;
-  width: 32px;
-  height: 48px;
-  flex-shrink: 0;
-}
-.character__img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-  display: block;
-  background: transparent;
-}
 
 /* ── Side menu: 人気リクエスト ───────────────────────────────────────────── */
 .menu-section { padding: 6px 0 10px; border-bottom: 1px solid var(--border); }
