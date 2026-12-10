@@ -102,13 +102,8 @@ a { color: inherit; }
   background-repeat: no-repeat;
   image-rendering: pixelated;
   pointer-events: none;
-  will-change: transform;
-  /* スウェイ修正(2026-12-10): 旧版は translate ±6px・9秒周期で、暗いヴェールと
-     半透明カードの後ろでは人の目にほとんど動いて見えなかった。振幅を ±20px・
-     7秒周期・scale 1.08・回転 ±0.6deg に大きくし、はっきり動いて見えるようにした。
-     フェードイン(roomFade)とスウェイ(roomSway)は別プロパティ(opacity/transform)
-     なので干渉しない。 */
-  animation: roomSway 7s ease-in-out infinite alternate, roomFade 0.6s ease;
+  /* 背景そのものは静止。揺れるのは .room-char だけ。 */
+  animation: roomFade 0.6s ease; /* 背景そのものは静止。揺れるのは .room-char だけ */
 }
 /* 曲リストの文字が読めるよう、部屋の上に暗めのヴェールを重ねる */
 .room-bg::after {
@@ -121,18 +116,27 @@ a { color: inherit; }
   from { opacity: 0; }
   to { opacity: 1; }
 }
-/* 体を揺らしながら歌っているような、ゆっくりしたスウェイ(振幅を大きくした) */
-@keyframes roomSway {
-  from { transform: scale(1.08) translate(-20px, 4px) rotate(-0.6deg); }
-  to { transform: scale(1.08) translate(20px, -4px) rotate(0.6deg); }
+/* キャラクターだけが揺れる(体を揺らしながら歌にひたっている感じ)。
+   背景そのものは動かさない。transform-origin を足元にして、ゆっくり
+   左右に傾きながら上下に揺れる。 */
+.room-char {
+  position: absolute;
+  z-index: 1;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center bottom;
+  image-rendering: pixelated;
+  pointer-events: none;
+  transform-origin: 50% 100%;
+  animation: charSway 4s ease-in-out infinite alternate;
 }
-/* スマホのバナー表示では transform ではなく background-position を動かす。
-   transform で要素ごと動かすと、contain の画像が端で切れたり余白が出たりする
-   ため。contain の画像は横幅がバナーより狭いので、background-position を
-   0%→100% に動かすと部屋全体が左右に大きく揺れて見える。 */
-@keyframes roomSwayMobile {
-  from { background-position: 0% center; }
-  to { background-position: 100% center; }
+/* ピアノ版: 電子ピアノの左側に座り、手が鍵盤に届く位置(合成プレビューで調整) */
+.room-char--piano { left: 60%; bottom: 29%; height: 36%; aspect-ratio: 161 / 300; }
+/* ギター版: ラグの上に立つ */
+.room-char--guitar { left: 38%; bottom: 14%; height: 44%; aspect-ratio: 254 / 380; }
+@keyframes charSway {
+  from { transform: translateY(2px) rotate(-1.2deg); }
+  to { transform: translateY(-3px) rotate(1.2deg); }
 }
 
 /* ── スマホでは部屋全体が見えるように ─────────────────────────────────────
@@ -140,22 +144,28 @@ a { color: inherit; }
    していたが、バナーの大部分がその上のヘッダー(背景 rgba 0.85+ぼかし)と
    ほぼ不透明な sticky-bar(rgba 0.96)に覆われ、残った下端はヴェールの暗い部分
    だったため、スマホでは背景が何も表示されていないように見えていた。
-   修正版ではスマホ幅で .room-bg を .app の flex カラム内の通常の要素
-   (position: relative・一番上の子)にし、ヘッダーや sticky-bar より上に
-   部屋全体が収まるバナーとして出す。何も覆わないので部屋が確実に見える。
+   修正版ではスマホ幅でも .room-bg を position: fixed のままにし、
+   background-size: contain で部屋全体が見えるようにする。ヘッダーは
+   その上に来るので、部屋がロゴの上に来ることはない。
    PC: 画面いっぱいの背景(cover)のまま。 */
 @media (max-width: 640px) {
+  /* 修正(2026-12-10): 以前はスマホで .room-bg を .app の通常の要素に
+     していたため、部屋がヘッダー/ロゴの上に来てしまっていた。スマホでも
+     .room-bg は position: fixed のまま(ヘッダーの後ろ、z-index 0)にし、
+     background-size: contain で部屋全体が見えるようにする。ヘッダーは
+     その上に来る。キャラクター層は背景に合わせて少し小さめにする。 */
   .room-bg {
-    position: relative;
-    inset: auto;
-    flex: 0 0 auto;
-    width: 100%;
-    height: min(280px, 72vw);
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
     background-size: contain;
     background-position: center;
     background-color: #0b0b12;
-    animation: roomSwayMobile 7s ease-in-out infinite alternate, roomFade 0.6s ease;
+    animation: roomFade 0.6s ease;
   }
+  .room-char--piano { left: 58%; bottom: 26%; height: 30%; }
+  .room-char--guitar { left: 30%; bottom: 12%; height: 36%; }
   .room-bg::after {
     background: linear-gradient(180deg, rgba(10,10,15,0.15) 0%, rgba(10,10,15,0.15) 60%, rgba(10,10,15,0.55) 100%);
   }
