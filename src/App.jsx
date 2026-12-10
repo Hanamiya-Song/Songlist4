@@ -36,10 +36,6 @@ const getSeason = (date = new Date()) => {
   if (m === 10) return 'halloween';
   return 'normal';
 };
-const SEASON_LABEL = {
-  christmas: 'クリスマス', newyear: 'お正月', sakura: '桜',
-  summer: '夏', halloween: 'ハロウィン', normal: '',
-};
 
 // ─── UTILS ───────────────────────────────────────────────────────────────────
 const fetchJSONP = (url, timeoutMs = 15000) =>
@@ -206,7 +202,6 @@ export default function App() {
   const [moodRoom] = useState(() => (Math.random() < 0.5 ? 'piano' : 'guitar'));
   const effectiveRoom = roomMode === 'mood' ? moodRoom : roomMode;
   const season = getSeason();
-  const seasonLabel = SEASON_LABEL[season];
   useEffect(() => { try { localStorage.setItem('roomMode', roomMode); } catch { /* ignore */ } }, [roomMode]);
   const [activeModal, setActiveModal] = useState(null); // 'login' | 'confirmReq' | 'confirmSing' | 'request' | 'msgDetail' | 'msg' | 'addSong' | 'random'
   const [selectedSong, setSelectedSong] = useState(null);
@@ -922,7 +917,6 @@ export default function App() {
               <div className="result-count-row">
                 <span className="result-count">{filteredSongs.length} 曲</span>
                 <span className="room-control">
-                  {seasonLabel && <span className="room-control__season">{seasonLabel}のお部屋</span>}
                   <div
                     className="room-toggle"
                     role="group"

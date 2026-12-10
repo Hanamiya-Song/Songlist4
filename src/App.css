@@ -171,7 +171,6 @@ a { color: inherit; }
 }
 .result-count-row .result-count { padding: 0; }
 .room-control { display: flex; align-items: center; gap: 8px; }
-.room-control__season { font-size: 10px; color: var(--text-muted); letter-spacing: 0.5px; }
 .room-toggle {
   display: flex;
   background: var(--bg-3);
