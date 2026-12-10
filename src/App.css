@@ -116,6 +116,23 @@ a { color: inherit; }
   to { opacity: 1; }
 }
 
+/* ── スマホでは部屋全体が見えるように ─────────────────────────────────────
+   PC: 画面いっぱいの背景(cover)。スマホ幅: cover だと左右が切れて一部しか
+   見えないので、上部に部屋全体が収まるバナー的な配置にする(contain・全幅)。
+   バナーの下は暗い地色で、曲リストの読みやすさは維持する。 */
+@media (max-width: 640px) {
+  .room-bg {
+    inset: 0 0 auto 0;
+    height: min(250px, 54vw);
+    background-size: contain;
+    background-position: center top;
+    background-color: #0b0b12;
+  }
+  .room-bg::after {
+    background: linear-gradient(180deg, rgba(10,10,15,0.30) 0%, rgba(10,10,15,0.30) 55%, rgba(10,10,15,0.88) 100%);
+  }
+}
+
 /* ── Room control (件数行の右側: 季節ラベル + ピアノ/ギター切替) ─────────── */
 .result-count-row {
   display: flex;
@@ -141,6 +158,11 @@ a { color: inherit; }
   border-radius: 16px;
   color: var(--text-muted);
   white-space: nowrap;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
 }
 .room-toggle__opt.active { background: var(--amber-dim); color: var(--amber); }
 
