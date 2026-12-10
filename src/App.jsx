@@ -6,6 +6,88 @@ const GAS_URL =
   'https://script.google.com/macros/s/AKfycbz7kW9twNTTsjRywwreARdfdpDFndIwYd2KPUenF7Yp3XhsIQH613qslACjCFxti2JiJw/exec';
 const OHMORI_GROUP = ['Mrs. GREEN APPLE', 'Siip', '大森元貴'];
 
+// ─── CHARACTER (ドット絵) ────────────────────────────────────────────────────
+// ユーザーのキャラクター(赤髪・黄色い目・丸メガネ・白い服)をドット絵化したもの。
+// バイナリPNGは snapshot-push が UTF-8 ファイルしか扱えないため、
+// 96x96 に縮小・減色したPNGを base64 データURIとして埋め込んでいる。
+const CHARACTER_IMG = 'data:image/png;base64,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';
+
+// ─── SEASON (季節の装い) ────────────────────────────────────────────────────
+// 月で季節を判定する。12月=クリスマス、1月=お正月、3-4月=桜、7-8月=夏、
+// 10月=ハロウィン、それ以外=通常。装いはドット絵の上にSVGで重ねる。
+const getSeason = (date = new Date()) => {
+  const m = date.getMonth() + 1; // 1-12
+  if (m === 12) return 'christmas';
+  if (m === 1) return 'newyear';
+  if (m === 3 || m === 4) return 'sakura';
+  if (m === 7 || m === 8) return 'summer';
+  if (m === 10) return 'halloween';
+  return 'normal';
+};
+const SEASON_LABEL = {
+  christmas: 'クリスマス', newyear: 'お正月', sakura: '桜',
+  summer: '夏', halloween: 'ハロウィン', normal: '',
+};
+
+function SeasonAccessory({ season }) {
+  if (season === 'christmas') return (
+    <>
+      <svg className="character__acc character__acc--santa" viewBox="0 0 48 40" aria-hidden="true">
+        <path d="M4 28 Q10 8 28 6 Q38 6 42 14 L46 24 Q36 20 30 26 Z" fill="#e0314a" />
+        <circle cx="44" cy="25" r="5" fill="#ffffff" />
+        <rect x="0" y="26" width="34" height="9" rx="4.5" fill="#ffffff" />
+      </svg>
+      <svg className="character__snow" viewBox="0 0 24 24" aria-hidden="true">
+        <g stroke="#bfe3ff" strokeWidth="2" strokeLinecap="round">
+          <line x1="12" y1="3" x2="12" y2="21" /><line x1="4" y1="7.5" x2="20" y2="16.5" /><line x1="20" y1="7.5" x2="4" y2="16.5" />
+        </g>
+      </svg>
+    </>
+  );
+  if (season === 'halloween') return (
+    <svg className="character__acc character__acc--witch" viewBox="0 0 48 40" aria-hidden="true">
+      <path d="M24 2 L35 26 L13 26 Z" fill="#7c3aed" />
+      <rect x="14.5" y="20" width="19" height="5" fill="#f59e0b" />
+      <ellipse cx="24" cy="28" rx="21" ry="5" fill="#5b21b6" />
+    </svg>
+  );
+  if (season === 'summer') return (
+    <svg className="character__acc character__acc--straw" viewBox="0 0 48 32" aria-hidden="true">
+      <ellipse cx="24" cy="24" rx="22" ry="6" fill="#f2c94c" />
+      <path d="M10 24 Q10 8 24 8 Q38 8 38 24 Z" fill="#f7d774" />
+      <rect x="10" y="19" width="28" height="5" fill="#e0314a" />
+    </svg>
+  );
+  if (season === 'sakura') return (
+    <svg className="character__acc character__acc--sakura" viewBox="0 0 48 32" aria-hidden="true">
+      <g fill="#ffb7c9">
+        <ellipse cx="10" cy="8" rx="6" ry="4" transform="rotate(-30 10 8)" />
+        <ellipse cx="38" cy="6" rx="6" ry="4" transform="rotate(25 38 6)" />
+        <ellipse cx="40" cy="24" rx="5" ry="3.5" transform="rotate(-15 40 24)" />
+      </g>
+    </svg>
+  );
+  if (season === 'newyear') return (
+    <svg className="character__acc character__acc--hachimaki" viewBox="0 0 48 12" aria-hidden="true">
+      <rect x="0" y="1" width="48" height="10" rx="5" fill="#ffffff" />
+      <circle cx="24" cy="6" r="3.5" fill="#e0314a" />
+    </svg>
+  );
+  return null;
+}
+
+function CharacterSprite() {
+  const season = getSeason();
+  const label = SEASON_LABEL[season];
+  return (
+    <div className="character" title={label ? `HanamiYa・${label}` : 'HanamiYa'} aria-hidden="true">
+      <img className="character__img" src={CHARACTER_IMG} alt="" />
+      <span className="character__blink" />
+      <SeasonAccessory season={season} />
+    </div>
+  );
+}
+
 // ─── UTILS ───────────────────────────────────────────────────────────────────
 const fetchJSONP = (url, timeoutMs = 15000) =>
   new Promise((resolve, reject) => {
@@ -173,7 +255,6 @@ export default function App() {
   const [requestedSongs, setRequestedSongs] = useState([]); // 全員向け「リクエスト中」一覧 (曲名+アーティストのみ)
   const [popularity, setPopularity] = useState([]);
   const [popularityLoaded, setPopularityLoaded] = useState(false);
-  const [popularOpen, setPopularOpen] = useState(() => { try { return localStorage.getItem('popularPanelOpen') === 'true'; } catch { return false; } }); // 初期状態は閉じる。開閉は保存する
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [random20, setRandom20]     = useState([]);
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
@@ -795,9 +876,12 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="logo">
-                <span className="logo__main">HanamiYa</span>
-                <span className="logo__sub">曲をタップしてリクエスト</span>
+              <div className="logo-wrap">
+                <CharacterSprite />
+                <div className="logo">
+                  <span className="logo__main">HanamiYa</span>
+                  <span className="logo__sub">曲をタップしてリクエスト</span>
+                </div>
               </div>
             )}
           </div>
@@ -869,46 +953,6 @@ export default function App() {
                 </select>
               </div>
               <div className="result-count">{filteredSongs.length} 曲</div>
-            </div>
-
-            {/* 人気リクエスト TOP10 (リスナーにも表示。今後のリクエストから集計。初期状態は閉じる) */}
-            <div className="panel panel--accent popular-panel">
-              <button
-                type="button"
-                className="panel__header popular-header"
-                onClick={() => setPopularOpen((prev) => { const next = !prev; try { localStorage.setItem('popularPanelOpen', String(next)); } catch { /* ignore */ } return next; })}
-                aria-expanded={popularOpen}
-              >
-                <span className="panel__title">人気リクエスト TOP10</span>
-                <span className="popular-toggle" aria-hidden="true">{popularOpen ? '▲' : '▼'}</span>
-              </button>
-              {popularOpen && (
-                <>
-              <p className="popular-note">今後のリクエストから集計しています</p>
-              {!popularityLoaded ? (
-                <p className="empty-inline popular-empty">読み込み中…</p>
-              ) : popularity.length === 0 ? (
-                <p className="empty-inline popular-empty">まだ集計中です。リクエストが届くとここに表示されます。</p>
-              ) : (
-                <div className="popular-list">
-                  {popularity.map((p, i) => (
-                    <button
-                      key={`${p.name}\u0000${p.artist}`}
-                      className="popular-item"
-                      onClick={() => { setSearchQuery(p.name); songListRef.current?.scrollTo({ top: 0 }); }}
-                    >
-                      <span className="popular-item__rank">{i + 1}</span>
-                      <div className="popular-item__info">
-                        <span className="popular-item__name">{p.name}</span>
-                        <span className="popular-item__artist">{p.artist}</span>
-                      </div>
-                      <span className="popular-item__count">{p.count}回</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-                </>
-              )}
             </div>
 
             {/* Song list */}
@@ -1103,6 +1147,32 @@ export default function App() {
           <a href="https://twitcasting.tv/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
             <Icon.TwitCas /> ツイキャス
           </a>
+          <div className="menu-section">
+            <span className="menu-section__title">人気リクエスト TOP10</span>
+            <p className="popular-note">今後のリクエストから集計しています</p>
+            {!popularityLoaded ? (
+              <p className="empty-inline popular-empty">読み込み中…</p>
+            ) : popularity.length === 0 ? (
+              <p className="empty-inline popular-empty">まだ集計中です。リクエストが届くとここに表示されます。</p>
+            ) : (
+              <div className="popular-list">
+                {popularity.map((p, i) => (
+                  <button
+                    key={`${p.name}\u0000${p.artist}`}
+                    className="popular-item"
+                    onClick={() => { setSearchQuery(p.name); setIsMenuOpen(false); songListRef.current?.scrollTo({ top: 0 }); }}
+                  >
+                    <span className="popular-item__rank">{i + 1}</span>
+                    <div className="popular-item__info">
+                      <span className="popular-item__name">{p.name}</span>
+                      <span className="popular-item__artist">{p.artist}</span>
+                    </div>
+                    <span className="popular-item__count">{p.count}回</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           {isAdmin && (
             <button
               className={`menu-link menu-link--stream ${isRunning ? 'menu-link--danger' : 'menu-link--go'}`}
