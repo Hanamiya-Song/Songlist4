@@ -5,6 +5,13 @@
 // 「Exception: Argument too large: value」になり、getSongsが失敗する。
 // この版ではJSONを約20,000文字ずつに分割して複数キーに保存する。
 //
+// 2026-12-10 追加:
+// ・曲一覧キャッシュを6時間→5分に短縮し、新曲追加の反映を速くした
+// ・リクエストの重複防止 (同じ曲名+アーティストが一覧にあれば追加しない)
+// ・人気カウント: リクエスト回数をScriptPropertiesに永続保存し、
+//   getPopularity で上位10曲を返す (CacheServiceは6時間で消えるため使わない)
+//   カウントはこの版を貼り替えた後のリクエストから始まる (過去分は0から)
+//
 //
 // 1. 今使っているGASエディタのコードをこの内容で全置き換えする
 // 2. 下の3行だけ、今のGASに書いてある値をコピーして入れる
@@ -21,6 +28,9 @@ const ADMIN_PASS = "ここに今の管理パスワードを入れる";
 // ---------- 分割キャッシュ ----------
 // 1キーあたりの上限に引っかからないよう、JSON文字列を分割して保存する
 const CACHE_CHUNK_SIZE = 20000; // 文字数。日本語でも上限に届きにくい小さめの値
+const SONG_CACHE_TTL = 300; // 曲一覧キャッシュの有効期限(秒)。5分にして新曲追加の反映を速くする
+const POP_CHUNK_SIZE = 8000; // ScriptPropertiesは1値9KBまでのため、人気カウントJSONを分割して保存する
+const POP_COUNT_KEY = "pop_counts";
 
 function putChunkedCache(cache, baseKey, jsonString) {
 clearChunkedCache(cache, baseKey);
@@ -29,9 +39,9 @@ cache.remove(baseKey);
 const count = Math.ceil(jsonString.length / CACHE_CHUNK_SIZE);
 for (let i = 0; i < count; i++) {
 const chunk = jsonString.slice(i * CACHE_CHUNK_SIZE, (i + 1) * CACHE_CHUNK_SIZE);
-cache.put(baseKey + "_" + i, chunk, 21600);
+cache.put(baseKey + "_" + i, chunk, SONG_CACHE_TTL);
 }
-cache.put(baseKey + "_count", String(count), 21600);
+cache.put(baseKey + "_count", String(count), SONG_CACHE_TTL);
 }
 
 function getChunkedCache(cache, baseKey) {
@@ -114,9 +124,10 @@ try {
 if (action === "verifyAuth") result = { success: true};
 else if (action === "getSongs") result = getSongsFromNotion(refresh);
 else if (action === "getRequests") result = getRequestsInternal();
+else if (action === "getRequestedSongs") result = getRequestedSongsInternal();
+else if (action === "getPopularity") result = getPopularityTop(10);
 else if (action === "sendRequest") {
-sendRequestInternal(e.parameter.name, e.parameter.artist);
-result = { status: "success"};
+result = sendRequestInternal(e.parameter.name, e.parameter.artist);
 }
 else if (action === "deleteRequest") {
 deleteRequestInternal(e.parameter.id);
@@ -147,20 +158,105 @@ return createResponse(result, e.parameter.callback);
 
 // ---------- リクエスト ----------
 function sendRequestInternal(s, a) {
-const c = CacheService.getScriptCache();
-let r = JSON.parse(c.get("song_requests") || "[]");
+var lock = LockService.getScriptLock();
+var locked = false;
+try {
+locked = lock.tryLock(10000);
+var c = CacheService.getScriptCache();
+var r = JSON.parse(c.get("song_requests") || "[]");
+// メッセージ(artist が " MESSAGE")は重複チェックしない
+if (a !== " MESSAGE") {
+for (var i = 0; i < r.length; i++) {
+if (r[i].name === s && r[i].artist === a) return { status: "duplicate" };
+}
+}
 r.push({ id: "req_" + Date.now(), name: s, artist: a});
 c.put("song_requests", JSON.stringify(r), 21600);
+// 曲リクエストのみ人気カウントを+1する。重複で弾いた分は数えない
+if (a !== " MESSAGE") incrementPopularity(s, a);
+return { status: "success" };
+} finally {
+if (locked) lock.releaseLock();
+}
 }
 
 function getRequestsInternal() {
 return JSON.parse(CacheService.getScriptCache().get("song_requests") || "[]");
 }
 
+// リスナー全員に「今リクエスト中」の曲を見せるための公開用一覧。
+// メッセージやリクエストIDは含めない (曲名+アーティストのみ)
+function getRequestedSongsInternal() {
+var r = getRequestsInternal();
+var out = [];
+for (var i = 0; i < r.length; i++) {
+if (r[i].artist !== " MESSAGE") out.push({ name: r[i].name, artist: r[i].artist });
+}
+return out;
+}
+
 function deleteRequestInternal(id) {
 const c = CacheService.getScriptCache();
 let r = JSON.parse(c.get("song_requests") || "[]").filter(function (x) { return x.id!== id;});
 c.put("song_requests", JSON.stringify(r), 21600);
+}
+
+// ---------- 人気カウント (ScriptProperties・分割保存) ----------
+// CacheServiceは6時間で消えるため、リクエスト回数はScriptPropertiesに永続保存する。
+// 1つのプロパティ値は9KBまでのため、JSONを約8000文字ずつに分割して保存する。
+// 形式: [{name, artist, count}, ...]
+function getPopularityCounts() {
+var props = PropertiesService.getScriptProperties();
+var countText = props.getProperty(POP_COUNT_KEY + "_count");
+if (countText === null) return [];
+var count = parseInt(countText, 10);
+if (!count || count <= 0) return [];
+var out = "";
+for (var i = 0; i < count; i++) {
+var chunk = props.getProperty(POP_COUNT_KEY + "_" + i);
+if (chunk === null) return [];
+out += chunk;
+}
+try {
+var arr = JSON.parse(out);
+return Array.isArray(arr) ? arr : [];
+} catch (e) {
+return [];
+}
+}
+
+function putPopularityCounts(arr) {
+var props = PropertiesService.getScriptProperties();
+var json = JSON.stringify(arr);
+var oldCount = parseInt(props.getProperty(POP_COUNT_KEY + "_count") || "0", 10) || 0;
+var count = Math.ceil(json.length / POP_CHUNK_SIZE);
+for (var i = 0; i < count; i++) {
+props.setProperty(POP_COUNT_KEY + "_" + i, json.slice(i * POP_CHUNK_SIZE, (i + 1) * POP_CHUNK_SIZE));
+}
+// 余った古いチャンクを消す
+for (var j = count; j < oldCount; j++) props.deleteProperty(POP_COUNT_KEY + "_" + j);
+props.setProperty(POP_COUNT_KEY + "_count", String(count));
+}
+
+function incrementPopularity(name, artist) {
+var arr = getPopularityCounts();
+var found = null;
+for (var i = 0; i < arr.length; i++) {
+if (arr[i].name === name && arr[i].artist === artist) { found = arr[i]; break; }
+}
+if (found) found.count += 1;
+else arr.push({ name: name, artist: artist, count: 1 });
+putPopularityCounts(arr);
+}
+
+function getPopularityTop(limit) {
+var arr = getPopularityCounts();
+arr.sort(function (a, b) {
+return b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+});
+return arr.slice(0, limit || 10).map(function (x) {
+return { name: x.name, artist: x.artist, count: x.count };
+});
 }
 
 // ---------- 曲取得 (分割キャッシュ版) ----------

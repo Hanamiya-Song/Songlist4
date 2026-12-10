@@ -7,17 +7,35 @@ const GAS_URL =
 const OHMORI_GROUP = ['Mrs. GREEN APPLE', 'Siip', '大森元貴'];
 
 // ─── UTILS ───────────────────────────────────────────────────────────────────
-const fetchJSONP = (url) =>
+const fetchJSONP = (url, timeoutMs = 15000) =>
   new Promise((resolve, reject) => {
     const cbName = `cb_${Date.now()}_${Math.floor(Math.random() * 99999)}`;
     const script = document.createElement('script');
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      delete window[cbName];
+      script.remove();
+      reject(new Error('timeout'));
+    }, timeoutMs);
     window[cbName] = (data) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       resolve(data);
       delete window[cbName];
       script.remove();
     };
     script.src = `${url}&callback=${cbName}`;
-    script.onerror = reject;
+    script.onerror = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      delete window[cbName];
+      script.remove();
+      reject(new Error('network'));
+    };
     document.body.appendChild(script);
   });
 
@@ -152,6 +170,9 @@ export default function App() {
   const [selectedSong, setSelectedSong] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
   const [requests, setRequests]     = useState([]);
+  const [requestedSongs, setRequestedSongs] = useState([]); // 全員向け「リクエスト中」一覧 (曲名+アーティストのみ)
+  const [popularity, setPopularity] = useState([]);
+  const [popularityLoaded, setPopularityLoaded] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [random20, setRandom20]     = useState([]);
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
@@ -187,7 +208,7 @@ export default function App() {
   }, []);
 
   // ── GAS call ───────────────────────────────────────────────────────────────
-  const callGAS = useCallback(async (params, loading = false) => {
+  const callGAS = useCallback(async (params, loading = false, silent = false) => {
     params.password = localStorage.getItem('adminPassword') || '';
     if (loading) setIsLoading(true);
     const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests'];
@@ -198,26 +219,34 @@ export default function App() {
       return await fetchJSONP(`${GAS_URL}?${new URLSearchParams(params)}`);
     } catch (e) {
       console.error(e);
-      if (loading) showToast('通信エラーが発生しました', 'error');
+      if (loading && !silent) showToast('通信エラーが発生しました', 'error');
       return null;
     } finally {
       if (loading) setIsLoading(false);
     }
   }, [showToast]);
 
-  // ── fetch songs ────────────────────────────────────────────────────────────
+  // ── fetch songs (失敗したら最大3回まで再試行) ─────────────────────────────
   const fetchData = useCallback(async (force = false) => {
     setIsLoading(true);
     try {
-      const params = { action: 'getSongs', _t: Date.now() };
+      const params = { action: 'getSongs' };
       if (force) params.refresh = 'true';
-      const data = await callGAS(params);
+      let data = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        data = await callGAS({ ...params, _t: Date.now() }, false, true);
+        if (Array.isArray(data)) break;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
       if (Array.isArray(data)) {
         setSongs(data);
         localStorage.setItem('cachedSongs', JSON.stringify(data));
         if (force) showToast('最新データに同期しました', 'success');
       } else {
-        if (force) showToast('データ取得に失敗しました', 'error');
+        // キャッシュがなく曲が1件も表示できないときだけエラーを出す
+        let hasCache = false;
+        try { hasCache = JSON.parse(localStorage.getItem('cachedSongs') || '[]').length > 0; } catch { hasCache = false; }
+        if (force || !hasCache) showToast('データ取得に失敗しました。しばらくしてからもう一度お試しください', 'error');
       }
     } finally {
       setIsLoading(false);
@@ -263,6 +292,21 @@ export default function App() {
   const checkRequests = useCallback(async () => {
     const reqs = await callGAS({ action: 'getRequests' });
     if (reqs && !reqs.error) setRequests(reqs);
+  }, [callGAS]);
+
+  // 全員向け「リクエスト中」一覧 (公開アクション。メッセージやIDは含まない)
+  const checkRequestedSongs = useCallback(async () => {
+    const res = await callGAS({ action: 'getRequestedSongs' }, false, true);
+    if (Array.isArray(res)) setRequestedSongs(res);
+  }, [callGAS]);
+
+  // 人気ランキング (公開アクション)
+  const fetchPopularity = useCallback(async () => {
+    const res = await callGAS({ action: 'getPopularity' }, false, true);
+    if (Array.isArray(res)) {
+      setPopularity(res);
+      setPopularityLoaded(true);
+    }
   }, [callGAS]);
 
   // ── effects ────────────────────────────────────────────────────────────────
@@ -311,6 +355,19 @@ export default function App() {
   }
   return () => clearInterval(reqI);
 }, [isAdmin, checkRequests]);
+
+  // 「リクエスト中」表示と人気ランキングはログイン不要・全員向けにポーリング
+  useEffect(() => {
+    checkRequestedSongs();
+    const i = setInterval(checkRequestedSongs, 15000);
+    return () => clearInterval(i);
+  }, [checkRequestedSongs]);
+
+  useEffect(() => {
+    fetchPopularity();
+    const i = setInterval(fetchPopularity, 60000);
+    return () => clearInterval(i);
+  }, [fetchPopularity]);
 
   // timer
   useEffect(() => {
@@ -388,6 +445,15 @@ export default function App() {
   const reqCount    = requests.length;
   const msgCount    = requests.filter((r) => r.artist === ' MESSAGE').length;
   const songReqCount = requests.filter((r) => r.artist !== ' MESSAGE').length;
+
+  // 全員向け「リクエスト中」判定: 公開一覧 + 管理者のリクエスト一覧を統合
+  const requestedKeys = useMemo(() => {
+    const set = new Set();
+    requestedSongs.forEach((r) => set.add(`${r.name}\u0000${r.artist}`));
+    requests.forEach((r) => { if (r.artist !== ' MESSAGE') set.add(`${r.name}\u0000${r.artist}`); });
+    return set;
+  }, [requestedSongs, requests]);
+  const isRequested = useCallback((song) => requestedKeys.has(`${song.name}\u0000${song.artist}`), [requestedKeys]);
 
   // ── handlers ───────────────────────────────────────────────────────────────
   const handleSongTap = (song, isFromRequest = false, requestId = null) => {
@@ -515,8 +581,16 @@ export default function App() {
   const removeFromSetlist = (id) => setSetlist((p) => p.filter((s) => s.instanceId !== id));
 
   const sendRequest = async () => {
-    await callGAS({ action: 'sendRequest', name: selectedSong.name, artist: selectedSong.artist });
-    showToast('リクエストを送りました！', 'success');
+    const res = await callGAS({ action: 'sendRequest', name: selectedSong.name, artist: selectedSong.artist }, false, true);
+    if (res?.status === 'duplicate') {
+      showToast('すでにリクエストされています', 'info');
+    } else if (res?.status === 'success') {
+      showToast('リクエストを送りました！', 'success');
+      checkRequestedSongs();
+      fetchPopularity();
+    } else {
+      showToast('リクエストの送信に失敗しました', 'error');
+    }
     closeModal(null);
   };
 
@@ -796,6 +870,36 @@ export default function App() {
               <div className="result-count">{filteredSongs.length} 曲</div>
             </div>
 
+            {/* 人気リクエスト TOP10 (リスナーにも表示。今後のリクエストから集計) */}
+            <div className="panel panel--accent popular-panel">
+              <div className="panel__header">
+                <span className="panel__title">人気リクエスト TOP10</span>
+              </div>
+              <p className="popular-note">今後のリクエストから集計しています</p>
+              {!popularityLoaded ? (
+                <p className="empty-inline popular-empty">読み込み中…</p>
+              ) : popularity.length === 0 ? (
+                <p className="empty-inline popular-empty">まだ集計中です。リクエストが届くとここに表示されます。</p>
+              ) : (
+                <div className="popular-list">
+                  {popularity.map((p, i) => (
+                    <button
+                      key={`${p.name}\u0000${p.artist}`}
+                      className="popular-item"
+                      onClick={() => { setSearchQuery(p.name); songListRef.current?.scrollTo({ top: 0 }); }}
+                    >
+                      <span className="popular-item__rank">{i + 1}</span>
+                      <div className="popular-item__info">
+                        <span className="popular-item__name">{p.name}</span>
+                        <span className="popular-item__artist">{p.artist}</span>
+                      </div>
+                      <span className="popular-item__count">{p.count}回</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
             {/* Song list */}
             <div
               id="songListScroll"
@@ -810,7 +914,7 @@ export default function App() {
                 </div>
               ) : (
                 filteredSongs.map((s, i) => (
-                  <SongCard key={s.id || i} song={s} onClick={() => handleSongTap(s)} />
+                  <SongCard key={s.id || i} song={s} onClick={() => handleSongTap(s)} badge={isRequested(s) ? 'リクエスト中' : undefined} />
                 ))
               )}
             </div>
@@ -1037,11 +1141,23 @@ export default function App() {
               <p className="confirm-song__name">{selectedSong.name}</p>
               <p className="confirm-song__artist">{selectedSong.artist}</p>
             </div>
-            <p className="confirm-lead">この曲をリクエストしますか？</p>
-            <div className="btn-row">
-              <button className="action-btn action-btn--ghost" onClick={() => closeModal(null)}>やめる</button>
-              <button className="action-btn action-btn--primary" onClick={sendRequest}>リクエスト！</button>
-            </div>
+            {isRequested(selectedSong) ? (
+              <>
+                <p className="confirm-lead">この曲はリクエスト中です</p>
+                <div className="btn-row">
+                  <button className="action-btn action-btn--ghost" onClick={() => closeModal(null)}>閉じる</button>
+                  <button className="action-btn action-btn--primary" disabled>リクエスト中</button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="confirm-lead">この曲をリクエストしますか？</p>
+                <div className="btn-row">
+                  <button className="action-btn action-btn--ghost" onClick={() => closeModal(null)}>やめる</button>
+                  <button className="action-btn action-btn--primary" onClick={sendRequest}>リクエスト！</button>
+                </div>
+              </>
+            )}
           </>
         )}
       </Modal>
