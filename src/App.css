@@ -139,27 +139,26 @@ a { color: inherit; }
 /* ── Character sprite (ドット絵・軽く動く) ────────────────────────────────── */
 .character {
   position: relative;
-  width: 44px;
-  height: 44px;
+  width: 38px;
+  height: 54px;
   flex-shrink: 0;
-  animation: charBob 3.2s ease-in-out infinite;
+  animation: charWalk 0.9s ease-in-out infinite;
 }
 .character__img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  border-radius: 10px;
+  object-fit: contain;
   image-rendering: pixelated;
   display: block;
-  border: 1px solid var(--border-2);
+  background: transparent;
 }
 /* たまに瞬きする (目の位置を肌色のバーで一瞬だけ覆う) */
 .character__blink {
   position: absolute;
-  left: 16%;
-  right: 16%;
-  top: 40%;
-  height: 14%;
+  left: 22%;
+  right: 22%;
+  top: 32%;
+  height: 7%;
   background: #f7d8e3;
   border-radius: 2px;
   opacity: 0;
@@ -167,15 +166,15 @@ a { color: inherit; }
   animation: charBlink 5s infinite;
 }
 .character__acc { position: absolute; pointer-events: none; }
-.character__acc--santa { top: -13px; left: -9px; width: 38px; transform: rotate(-8deg); }
-.character__acc--witch { top: -14px; left: 2px; width: 40px; }
-.character__acc--straw { top: -11px; left: 1px; width: 42px; }
-.character__acc--sakura { top: -6px; left: 0; width: 44px; }
-.character__acc--hachimaki { top: 38%; left: 1px; width: calc(100% - 2px); }
-.character__snow { position: absolute; right: -4px; bottom: -2px; width: 14px; height: 14px; pointer-events: none; }
-@keyframes charBob {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-3px) rotate(-1.5deg); }
+.character__acc--santa { top: -2px; left: -4px; width: 34px; transform: rotate(-8deg); }
+.character__acc--witch { top: -2px; left: 0; width: 36px; }
+.character__acc--straw { top: 0; left: 0; width: 38px; }
+.character__acc--sakura { top: 2px; left: 0; width: 38px; }
+.character__acc--hachimaki { top: 30%; left: 1px; width: calc(100% - 2px); }
+.character__snow { position: absolute; right: -4px; bottom: 0; width: 14px; height: 14px; pointer-events: none; }
+@keyframes charWalk {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
 }
 @keyframes charBlink {
   0%, 93%, 100% { opacity: 0; }
