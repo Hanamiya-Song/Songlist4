@@ -70,6 +70,22 @@ body {
     radial-gradient(ellipse at 80% 100%, rgba(167,139,250,0.03) 0%, transparent 60%);
 }
 
+/* 背景の透かし（iPhoneでもズレないよう fixed の疑似要素で） */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: url("/icon-192x192.png");
+  background-repeat: no-repeat;
+  /* iOSで min() が効かない/キャッシュ疑いを潰すため、確実に効く値に */
+  background-position: 30% 50%;
+  background-size: 600px;
+  opacity: 0.08;
+  filter: saturate(1.05) contrast(1.05);
+}
+
 #root {
   width: 100%;
   height: 100%;
@@ -92,124 +108,12 @@ a { color: inherit; }
   top: 0; left: 0;
 }
 
-/* ── Room background (ドット絵のお部屋・固定) ─────────────────────────────── */
-.room-bg {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-size: cover;
-  background-position: 50% 35%;
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-  pointer-events: none;
-  /* 背景そのものは静止。揺れるのは .room-char だけ。 */
-  animation: roomFade 0.6s ease; /* 背景そのものは静止。揺れるのは .room-char だけ */
-}
-/* 曲リストの文字が読めるよう、部屋の上に暗めのヴェールを重ねる */
-.room-bg::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(180deg, rgba(10,10,15,0.62) 0%, rgba(10,10,15,0.55) 45%, rgba(10,10,15,0.80) 100%);
-}
-@keyframes roomFade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-/* キャラクターだけが揺れる(体を揺らしながら歌にひたっている感じ)。
-   背景そのものは動かさない。transform-origin を足元にして、ゆっくり
-   左右に傾きながら上下に揺れる。 */
-.room-char {
-  position: absolute;
-  z-index: 1;
-  background-size: contain;
-  background-repeat: no-repeat;
-  background-position: center bottom;
-  image-rendering: pixelated;
-  pointer-events: none;
-  transform-origin: 50% 100%;
-  animation: charSway 4s ease-in-out infinite alternate;
-}
-/* ピアノ版: 電子ピアノの左側に座り、手が鍵盤に届く位置(合成プレビューで調整) */
-.room-char--piano { left: 60%; bottom: 29%; height: 36%; aspect-ratio: 161 / 300; }
-/* ギター版: ラグの上に立つ */
-.room-char--guitar { left: 38%; bottom: 14%; height: 44%; aspect-ratio: 254 / 380; }
-@keyframes charSway {
-  from { transform: translateY(2px) rotate(-1.2deg); }
-  to { transform: translateY(-3px) rotate(1.2deg); }
-}
-
-/* ── スマホでは部屋全体が見えるように ─────────────────────────────────────
-   不具合修正(2026-12-10): 旧版は .room-bg を position: fixed の上部バナーに
-   していたが、バナーの大部分がその上のヘッダー(背景 rgba 0.85+ぼかし)と
-   ほぼ不透明な sticky-bar(rgba 0.96)に覆われ、残った下端はヴェールの暗い部分
-   だったため、スマホでは背景が何も表示されていないように見えていた。
-   修正版ではスマホ幅でも .room-bg を position: fixed のままにし、
-   background-size: contain で部屋全体が見えるようにする。ヘッダーは
-   その上に来るので、部屋がロゴの上に来ることはない。
-   PC: 画面いっぱいの背景(cover)のまま。 */
-@media (max-width: 640px) {
-  /* 修正(2026-12-10): 以前はスマホで .room-bg を .app の通常の要素に
-     していたため、部屋がヘッダー/ロゴの上に来てしまっていた。スマホでも
-     .room-bg は position: fixed のまま(ヘッダーの後ろ、z-index 0)にし、
-     background-size: contain で部屋全体が見えるようにする。ヘッダーは
-     その上に来る。キャラクター層は背景に合わせて少し小さめにする。 */
-  .room-bg {
-    position: fixed;
-    inset: 0;
-    width: auto;
-    height: auto;
-    background-size: contain;
-    background-position: center;
-    background-color: #0b0b12;
-    animation: roomFade 0.6s ease;
-  }
-  .room-char--piano { left: 58%; bottom: 26%; height: 30%; }
-  .room-char--guitar { left: 30%; bottom: 12%; height: 36%; }
-  .room-bg::after {
-    background: linear-gradient(180deg, rgba(10,10,15,0.15) 0%, rgba(10,10,15,0.15) 60%, rgba(10,10,15,0.55) 100%);
-  }
-}
-
-/* ── Room control (件数行の右側: 季節ラベル + ピアノ/ギター切替) ─────────── */
-.result-count-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 16px 6px;
-}
-.result-count-row .result-count { padding: 0; }
-.room-control { display: flex; align-items: center; gap: 8px; }
-.room-toggle {
-  display: flex;
-  background: var(--bg-3);
-  border: 1px solid var(--border-2);
-  border-radius: 20px;
-  padding: 2px;
-  font-size: 10px;
-  font-weight: 700;
-}
-.room-toggle__opt {
-  padding: 3px 10px;
-  border-radius: 16px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  background: none;
-  border: none;
-  cursor: pointer;
-  font: inherit;
-  font-weight: 700;
-}
-.room-toggle__opt.active { background: var(--amber-dim); color: var(--amber); }
-
 /* ── Header ─────────────────────────────────────────────────────────────────── */
 .header {
   flex-shrink: 0;
   /* safe-area-inset-topを確実にpadding-topで吸収 */
   padding-top: max(env(safe-area-inset-top), 0px);
-  background: rgba(17,17,24,0.85);
-  backdrop-filter: blur(12px);
+  background: var(--bg-2);
   border-bottom: 1px solid var(--border);
   z-index: 100;
 }
@@ -231,6 +135,23 @@ a { color: inherit; }
 
 /* ── Logo + character ─────────────────────────────────────────────────────── */
 .logo-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
+
+/* ── Character sprite (ユーザーの歩行ドット絵GIF・ロゴの右側) ─────────────── */
+/* GIF自体がアニメーションするのでCSSでのコマ切替は不要。その場で歩く。 */
+.character {
+  position: relative;
+  width: 32px;
+  height: 48px;
+  flex-shrink: 0;
+}
+.character__img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  display: block;
+  background: transparent;
+}
 
 /* ── Side menu: 人気リクエスト ───────────────────────────────────────────── */
 .menu-section { padding: 6px 0 10px; border-bottom: 1px solid var(--border); }
@@ -471,7 +392,7 @@ a { color: inherit; }
   width: 100%;
   flex-shrink: 0; /* ← 曲数が多くても潰れないよう固定 */
   /* 透かし背景が見えるよう少し透過 */
-  background: rgba(17, 17, 24, 0.62);
+  background: rgba(17, 17, 24, 0.1);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0;
@@ -491,7 +412,7 @@ a { color: inherit; }
   transition: background 0.2s;
 }
 .song-card:hover, .song-card:focus-visible {
-  background: rgba(26, 26, 36, 0.85);
+  background: rgba(26, 26, 36, 0.72);
   border-color: var(--border-2);
 }
 .song-card:active { transform: scale(0.985); }
@@ -566,8 +487,7 @@ a { color: inherit; }
 
 /* ── Panel ───────────────────────────────────────────────────────────────────── */
 .panel {
-  background: rgba(17,17,24,0.88);
-  backdrop-filter: blur(8px);
+  background: var(--bg-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -974,8 +894,7 @@ a { color: inherit; }
   top: 0; right: -280px;
   width: 280px;
   height: 100%;
-  background: rgba(17,17,24,0.92);
-  backdrop-filter: blur(12px);
+  background: var(--bg-2);
   border-left: 1px solid var(--border);
   z-index: 400;
   transition: right 0.3s cubic-bezier(0.4,0,0.2,1);
