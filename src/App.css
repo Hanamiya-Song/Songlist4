@@ -70,22 +70,6 @@ body {
     radial-gradient(ellipse at 80% 100%, rgba(167,139,250,0.03) 0%, transparent 60%);
 }
 
-/* 背景の透かし（iPhoneでもズレないよう fixed の疑似要素で） */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image: url("/icon-192x192.png");
-  background-repeat: no-repeat;
-  /* iOSで min() が効かない/キャッシュ疑いを潰すため、確実に効く値に */
-  background-position: 30% 50%;
-  background-size: 600px;
-  opacity: 0.08;
-  filter: saturate(1.05) contrast(1.05);
-}
-
 #root {
   width: 100%;
   height: 100%;
@@ -108,12 +92,65 @@ a { color: inherit; }
   top: 0; left: 0;
 }
 
+/* ── Room background (ドット絵のお部屋・固定) ─────────────────────────────── */
+.room-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-size: cover;
+  background-position: 72% 28%;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  pointer-events: none;
+  animation: roomFade 0.6s ease;
+}
+/* 曲リストの文字が読めるよう、部屋の上に暗めのヴェールを重ねる */
+.room-bg::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10,10,15,0.62) 0%, rgba(10,10,15,0.55) 45%, rgba(10,10,15,0.80) 100%);
+}
+@keyframes roomFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* ── Room control (件数行の右側: 季節ラベル + ピアノ/ギター切替) ─────────── */
+.result-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 16px 6px;
+}
+.result-count-row .result-count { padding: 0; }
+.room-control { display: flex; align-items: center; gap: 8px; }
+.room-control__season { font-size: 10px; color: var(--text-muted); letter-spacing: 0.5px; }
+.room-toggle {
+  display: flex;
+  background: var(--bg-3);
+  border: 1px solid var(--border-2);
+  border-radius: 20px;
+  padding: 2px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.room-toggle__opt {
+  padding: 3px 10px;
+  border-radius: 16px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.room-toggle__opt.active { background: var(--amber-dim); color: var(--amber); }
+
 /* ── Header ─────────────────────────────────────────────────────────────────── */
 .header {
   flex-shrink: 0;
   /* safe-area-inset-topを確実にpadding-topで吸収 */
   padding-top: max(env(safe-area-inset-top), 0px);
-  background: var(--bg-2);
+  background: rgba(17,17,24,0.85);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   z-index: 100;
 }
@@ -135,52 +172,6 @@ a { color: inherit; }
 
 /* ── Logo + character ─────────────────────────────────────────────────────── */
 .logo-wrap { display: flex; align-items: center; gap: 10px; min-width: 0; }
-
-/* ── Character sprite (ドット絵・軽く動く) ────────────────────────────────── */
-.character {
-  position: relative;
-  width: 38px;
-  height: 54px;
-  flex-shrink: 0;
-  animation: charWalk 0.9s ease-in-out infinite;
-}
-.character__img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  image-rendering: pixelated;
-  display: block;
-  background: transparent;
-}
-/* たまに瞬きする (目の位置を肌色のバーで一瞬だけ覆う) — 横向きv2では目は左側 */
-.character__blink {
-  position: absolute;
-  left: 9%;
-  right: 72%;
-  top: 29%;
-  height: 6%;
-  background: #f7d8e3;
-  border-radius: 2px;
-  opacity: 0;
-  pointer-events: none;
-  animation: charBlink 5s infinite;
-}
-.character__acc { position: absolute; pointer-events: none; }
-.character__acc--santa { top: -3px; left: 0; width: 36px; transform: rotate(-8deg); }
-.character__acc--witch { top: -2px; left: 0; width: 36px; }
-.character__acc--straw { top: 0; left: 0; width: 38px; }
-.character__acc--sakura { top: 2px; left: 0; width: 38px; }
-.character__acc--hachimaki { top: 30%; left: 1px; width: calc(100% - 2px); }
-.character__snow { position: absolute; right: -4px; bottom: 0; width: 14px; height: 14px; pointer-events: none; }
-@keyframes charWalk {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
-}
-@keyframes charBlink {
-  0%, 93%, 100% { opacity: 0; }
-  94.5% { opacity: 1; }
-  96% { opacity: 0; }
-}
 
 /* ── Side menu: 人気リクエスト ───────────────────────────────────────────── */
 .menu-section { padding: 6px 0 10px; border-bottom: 1px solid var(--border); }
@@ -421,7 +412,7 @@ a { color: inherit; }
   width: 100%;
   flex-shrink: 0; /* ← 曲数が多くても潰れないよう固定 */
   /* 透かし背景が見えるよう少し透過 */
-  background: rgba(17, 17, 24, 0.1);
+  background: rgba(17, 17, 24, 0.62);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 0;
@@ -441,7 +432,7 @@ a { color: inherit; }
   transition: background 0.2s;
 }
 .song-card:hover, .song-card:focus-visible {
-  background: rgba(26, 26, 36, 0.72);
+  background: rgba(26, 26, 36, 0.85);
   border-color: var(--border-2);
 }
 .song-card:active { transform: scale(0.985); }
@@ -516,7 +507,8 @@ a { color: inherit; }
 
 /* ── Panel ───────────────────────────────────────────────────────────────────── */
 .panel {
-  background: var(--bg-2);
+  background: rgba(17,17,24,0.88);
+  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -923,7 +915,8 @@ a { color: inherit; }
   top: 0; right: -280px;
   width: 280px;
   height: 100%;
-  background: var(--bg-2);
+  background: rgba(17,17,24,0.92);
+  backdrop-filter: blur(12px);
   border-left: 1px solid var(--border);
   z-index: 400;
   transition: right 0.3s cubic-bezier(0.4,0,0.2,1);
