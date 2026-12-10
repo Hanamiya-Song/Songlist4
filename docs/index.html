@@ -1,31 +1,1079 @@
 <!doctype html>
 <html lang="ja">
-
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, viewport-fit=cover" />
-  <title>HanamiYa</title>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>HanamiYa Songlist</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#e7dcff; --bg2:#d3bfff; --card:#ffffff; --card2:#f1eaff;
+    --ink:#2a1454; --ink2:#5e4a8a; --line:#c4aef2;
+    --accent:#6d28d9; --accent2:#4c1d95; --accent-soft:#e0d1ff;
+    --ok:#0e9f6e; --ok-bg:#e2f8ee; --warn:#b45309; --warn-bg:#fdf0dc;
+    --err:#dc2626; --err-bg:#fde8e8;
+    --chip:#e2d4ff; --shadow:0 6px 20px rgba(76,29,149,.20);
+    --radius:20px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#150a2e; --bg2:#1e0f42; --card:#261747; --card2:#1d1236;
+      --ink:#f1eaff; --ink2:#c0aee8; --line:#452a7a;
+      --accent:#a78bfa; --accent2:#8b5cf6; --accent-soft:#34215e;
+      --ok:#34d399; --ok-bg:#123528; --warn:#fbbf24; --warn-bg:#3a2c10;
+      --err:#f87171; --err-bg:#3d1717;
+      --chip:#32205e; --shadow:0 6px 20px rgba(0,0,0,.45);
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; color:var(--ink);
+    font-family:"M PLUS Rounded 1c",system-ui,-apple-system,"Hiragino Maru Gothic ProN",sans-serif;
+    background:
+      radial-gradient(circle, color-mix(in srgb, var(--accent) 14%, transparent) 1.6px, transparent 1.7px) 0 0/22px 22px,
+      linear-gradient(160deg, var(--bg) 0%, var(--bg2) 100%);
+    background-attachment:fixed;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px));
+    -webkit-tap-highlight-color:transparent;
+  }
+  button,[role="button"],select,summary,input:not([type="checkbox"]){min-height:2.25rem}
+  button{font-family:inherit; cursor:pointer}
+  a{color:var(--accent)}
+  .wrap{max-width:1060px;margin:0 auto;padding:0 16px 64px}
 
-  <link rel="manifest" href="/Songlist4/manifest.json" />
+  /* ---------- header ---------- */
+  header.top{
+    position:sticky;top:0;z-index:40;
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    background:color-mix(in srgb, var(--bg) 82%, transparent);
+    border-bottom:2px dotted var(--line);
+  }
+  .top-in{max-width:1060px;margin:0 auto;padding:10px 16px;display:flex;align-items:center;gap:10px}
+  .logo{font-family:"DotGothic16",sans-serif;font-size:30px;line-height:1;letter-spacing:.02em;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .logo-sub{font-size:11px;color:var(--ink2);font-weight:700;margin-top:2px}
+  .top-spacer{flex:1}
+  .live-badge{display:none;align-items:center;gap:6px;background:var(--err-bg);color:var(--err);
+    font-weight:800;font-size:12px;border-radius:999px;padding:6px 12px;border:1.5px solid var(--err)}
+  .live-badge.on{display:inline-flex}
+  .live-dot{width:8px;height:8px;border-radius:50%;background:var(--err);animation:blink 1.2s infinite}
+  @keyframes blink{50%{opacity:.25}}
+  @media (prefers-reduced-motion: reduce){.live-dot{animation:none} html{scroll-behavior:auto}}
+  .btn{border:2px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;
+    padding:8px 16px;font-weight:800;font-size:14px;display:inline-flex;align-items:center;gap:6px;justify-content:center}
+  .btn:active{transform:scale(.97)}
+  .btn.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));border-color:transparent;color:#fff}
+  .btn.ghost{background:transparent}
+  .btn.small{padding:5px 12px;font-size:13px;min-height:2rem}
+  .btn:disabled{opacity:.55;cursor:default;transform:none}
 
-  <link rel="apple-touch-icon" href="/Songlist4/icon-192x192.png" />
+  /* ---------- hero / search ---------- */
+  .hero{padding:22px 0 6px;text-align:center}
+  .hero h1{font-family:"DotGothic16",sans-serif;font-weight:400;font-size:clamp(26px,5.4vw,40px);margin:0 0 6px;line-height:1.25}
+  .hero p{margin:0;color:var(--ink2);font-size:14px;font-weight:500}
+  .hero .note{display:inline-block;margin-top:10px;background:var(--card);border:2px dotted var(--accent);
+    color:var(--accent);border-radius:999px;padding:5px 14px;font-size:12.5px;font-weight:800}
+  .search-card{background:var(--card);border:2px solid var(--line);border-radius:var(--radius);
+    box-shadow:var(--shadow);padding:16px;margin-top:18px}
+  .search-row{display:flex;gap:8px;flex-wrap:wrap}
+  .search-box{flex:1 1 240px;display:flex;align-items:center;gap:8px;background:var(--card2);
+    border:2px solid var(--line);border-radius:14px;padding:0 12px}
+  .search-box:focus-within{border-color:var(--accent)}
+  .search-box input{flex:1;border:0;background:transparent;color:var(--ink);font:inherit;font-size:16px;padding:10px 0;outline:none;min-width:0}
+  .seg{display:inline-flex;background:var(--chip);border-radius:999px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;color:var(--ink2);border-radius:999px;padding:6px 13px;font-weight:800;font-size:13px;min-height:2rem}
+  .seg button.on{background:var(--card);color:var(--accent);box-shadow:0 1px 5px rgba(0,0,0,.12)}
+  .controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+  select{font:inherit;font-weight:700;color:var(--ink);background:var(--card2);border:2px solid var(--line);border-radius:12px;padding:8px 10px;max-width:100%}
+  .tabs{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+  .tab{flex:1 1 100px;border:2px solid var(--line);background:var(--card);color:var(--ink2);border-radius:16px;
+    padding:10px 8px;font-weight:800;font-size:15px;white-space:nowrap}
+  @media (max-width:480px){.tab{font-size:13.5px;padding:9px 3px}}
+  .tab .cnt{display:block;font-size:12px;font-weight:700;opacity:.75;margin-top:1px}
+  .tab.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+  .chip{border:2px solid var(--line);background:var(--card);color:var(--ink2);border-radius:999px;padding:6px 13px;font-size:13px;font-weight:800;min-height:2.25rem}
+  .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+  .chip.special{border-style:dotted;border-color:var(--accent2);color:var(--accent2)}
+  .chip.special.on{background:var(--accent2);border-color:var(--accent2);color:#fff}
+  .status-line{display:flex;align-items:center;gap:10px;margin:18px 2px 10px;color:var(--ink2);font-size:13.5px;font-weight:700;flex-wrap:wrap}
+  .status-line .count{font-size:16px;color:var(--ink);font-weight:800}
 
-  <meta name="theme-color" content="#121212" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  /* ---------- song cards ---------- */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+  @media (max-width:560px){.grid{grid-template-columns:1fr}}
+  .song{background:var(--card);border:2px solid var(--line);border-radius:var(--radius);padding:14px 16px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:7px}
+  .song.requested{border-color:var(--ok)}
+  .song h3{margin:0;font-size:17.5px;line-height:1.35;overflow-wrap:anywhere}
+  .artist{color:var(--ink2);font-weight:700;font-size:14px;overflow-wrap:anywhere}
+  .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .badge{font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 10px;background:var(--chip);color:var(--ink2)}
+  .badge.karaoke{background:#ddd6fe;color:#4c1d95}.badge.hiki{background:#e0e7ff;color:#3730a3}
+  @media (prefers-color-scheme: dark){.badge.karaoke{background:#34215e;color:#c4b5fd}.badge.hiki{background:#2a2356;color:#a5b4fc}}
+  /* ---------- admin page ---------- */
+  .admin-head{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;border-radius:var(--radius);padding:20px;margin-top:18px;box-shadow:var(--shadow)}
+  .admin-head h2{font-family:"DotGothic16",sans-serif;font-weight:400;font-size:26px;margin:0 0 4px}
+  .admin-head p{margin:0 0 14px;opacity:.92;font-size:13.5px;font-weight:700;line-height:1.6}
+  .admin-head .btn{background:#fff;color:var(--accent2);border-color:#fff}
+  .admin-head .btn.ghost2{background:transparent;color:#fff;border-color:rgba(255,255,255,.7)}
+  .admin-stats{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .admin-stat{background:rgba(255,255,255,.16);border:1.5px solid rgba(255,255,255,.35);border-radius:14px;padding:8px 14px;font-weight:800;font-size:13px}
+  .admin-stat b{font-size:18px;display:block}
+  .admin-search{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .admin-search .search-box{flex:1 1 220px}
+  .badge.fresh{background:var(--ok-bg);color:var(--ok)}
+  .badge.never{background:var(--warn-bg);color:var(--warn)}
+  .links{display:flex;gap:6px;flex-wrap:wrap}
+  .links a{font-size:12px;font-weight:800;text-decoration:none;background:var(--card2);border:1.5px solid var(--line);
+    border-radius:999px;padding:5px 11px;color:var(--ink2);display:inline-flex;align-items:center;min-height:2rem}
+  .links a:hover{border-color:var(--accent);color:var(--accent)}
+  .req-btn{margin-top:auto;border:0;border-radius:14px;padding:12px;font-size:15px;font-weight:800;color:#fff;
+    background:linear-gradient(90deg,var(--accent),var(--accent2));width:100%}
+  .req-btn:active{transform:scale(.98)}
+  .req-btn.sending{background:var(--ink2)}
+  .req-btn.done{background:var(--ok-bg);color:var(--ok);border:2px solid var(--ok)}
+  .req-btn.failed{background:var(--err-bg);color:var(--err);border:2px solid var(--err)}
+  .admin-row{display:none;gap:6px;flex-wrap:wrap}
+  body.admin .admin-row{display:flex}
+  .spinner{display:inline-block;width:14px;height:14px;border:2.5px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){.spinner{animation-duration:2s}}
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Noto+Sans+JP:wght@400;700;900&display=swap"
-    rel="stylesheet">
+  /* skeleton */
+  .skel{border-radius:var(--radius);border:2px solid var(--line);background:var(--card);padding:16px;height:150px}
+  .skel div{height:14px;border-radius:7px;background:var(--chip);margin-bottom:10px;animation:pulse 1.3s infinite}
+  @keyframes pulse{50%{opacity:.45}}
+  @media (prefers-reduced-motion: reduce){.skel div{animation:none}}
 
-  <link rel="icon" type="image/png" href="/Songlist4/icon-192x192.png" />
-  <script type="module" crossorigin src="/Songlist4/assets/index-D9EX33CB.js"></script>
-  <link rel="stylesheet" crossorigin href="/Songlist4/assets/index-Ci7QuCQl.css">
+  /* ---------- panels ---------- */
+  .panel{background:var(--card);border:2px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px;margin-top:22px}
+  .panel h2{font-family:"DotGothic16",sans-serif;font-weight:400;font-size:21px;margin:0 0 4px}
+  .panel .sub{color:var(--ink2);font-size:13px;font-weight:500;margin:0 0 12px}
+  .myreq-empty{color:var(--ink2);font-size:14px;background:var(--card2);border:2px dashed var(--line);border-radius:14px;padding:14px;text-align:center}
+  .myreq-item{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1.5px dotted var(--line)}
+  .myreq-item:last-child{border-bottom:0}
+  .myreq-item .ok-ic{flex:none;width:30px;height:30px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:grid;place-items:center;font-weight:800}
+  .myreq-item b{overflow-wrap:anywhere}
+  .myreq-item .a{color:var(--ink2);font-size:13px;font-weight:700}
+  .myreq-item time{margin-left:auto;flex:none;color:var(--ink2);font-size:12px;font-weight:700}
+  form .frow{display:flex;gap:8px;flex-wrap:wrap}
+  form input[type="text"],form input[type="password"]{flex:1 1 180px;font:inherit;font-size:16px;color:var(--ink);
+    background:var(--card2);border:2px solid var(--line);border-radius:12px;padding:10px 12px;outline:none}
+  form input:focus{border-color:var(--accent)}
+  .form-msg{font-size:13.5px;font-weight:700;margin-top:10px;min-height:1.2em}
+  .form-msg.ok{color:var(--ok)} .form-msg.err{color:var(--err)}
+
+  .state-card{background:var(--card);border:2px solid var(--line);border-radius:var(--radius);padding:30px 20px;text-align:center;box-shadow:var(--shadow)}
+  .state-card .big{font-size:38px}
+  .state-card h3{margin:8px 0 6px;font-size:18px}
+  .state-card p{margin:0 auto 14px;color:var(--ink2);font-size:14px;max-width:520px;line-height:1.7;overflow-wrap:anywhere}
+  .state-card code{background:var(--card2);border:1.5px solid var(--line);border-radius:8px;padding:1px 7px;font-size:12.5px}
+
+  /* toast */
+  #toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));z-index:90;display:flex;flex-direction:column;gap:8px;width:min(92vw,430px)}
+  .toast{background:var(--ink);color:var(--bg);border-radius:16px;padding:13px 16px;font-weight:800;font-size:14.5px;box-shadow:0 10px 30px rgba(0,0,0,.25);display:flex;gap:9px;align-items:flex-start;line-height:1.5}
+  .toast.ok{background:var(--ok);color:#fff}.toast.err{background:var(--err);color:#fff}
+  .req-pill{position:fixed;right:14px;bottom:calc(16px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));z-index:80;
+    background:var(--ok);color:#fff;border:0;border-radius:999px;padding:12px 18px;font-weight:800;font-size:14px;box-shadow:0 8px 24px rgba(0,0,0,.25);display:none}
+  .req-pill.show{display:block}
+
+  /* modal */
+  .modal-bg{position:fixed;inset:0;background:rgba(20,12,40,.55);z-index:100;display:none;align-items:flex-end;justify-content:center}
+  .modal-bg.open{display:flex}
+  .modal{background:var(--card);width:min(680px,100%);max-height:88vh;overflow:auto;border-radius:24px 24px 0 0;padding:20px 18px calc(20px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)))}
+  @media (min-width:640px){.modal-bg{align-items:center}.modal{border-radius:24px}}
+  .modal h2{font-family:"DotGothic16",sans-serif;font-weight:400;margin:0 0 4px;font-size:22px}
+  .modal h3{margin:20px 0 8px;font-size:16px}
+  .modal .sub{color:var(--ink2);font-size:13px;margin:0 0 12px;line-height:1.6}
+  details{border:2px solid var(--line);border-radius:14px;padding:10px 14px;margin-top:10px;background:var(--card2)}
+  summary{font-weight:800;cursor:pointer;padding:4px 0}
+  pre.code{background:#171126;color:#e9e2ff;border-radius:12px;padding:12px;font-size:11.5px;line-height:1.55;overflow:auto;max-height:300px;white-space:pre}
+  .req-admin-item{display:flex;gap:8px;align-items:center;padding:9px 4px;border-bottom:1.5px dotted var(--line);font-size:14px}
+  .req-admin-item b{overflow-wrap:anywhere}.req-admin-item .a{color:var(--ink2);font-weight:700;font-size:13px}
+  footer{margin-top:36px;text-align:center;color:var(--ink2);font-size:13px;font-weight:700}
+  footer .sns{display:flex;gap:8px;justify-content:center;margin-bottom:10px;flex-wrap:wrap}
+  footer .sns a{background:var(--card);border:2px solid var(--line);border-radius:999px;padding:8px 16px;color:var(--ink);text-decoration:none;display:inline-flex;align-items:center;min-height:2.25rem}
+  .loadmore{display:block;margin:18px auto 0}
+  .hidden{display:none!important}
+</style>
 </head>
-
 <body>
-  <div id="root"></div>
-</body>
 
+<header class="top">
+  <div class="top-in">
+    <div>
+      <div class="logo">HanamiYa</div>
+      <div class="logo-sub">歌える曲リスト ♪ リクエスト受付中</div>
+    </div>
+    <div class="top-spacer"></div>
+    <span class="live-badge" id="liveBadge"><span class="live-dot"></span><span id="liveText">配信中</span></span>
+    <button class="btn small" id="adminOpenBtn" type="button">🔑 配信者用</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div id="listenerView">
+  <section class="hero">
+    <h1>聴きたい曲、<br />タップでリクエスト♪</h1>
+    <p>曲をさがして「リクエスト」ボタンを押すだけ。<br />送れたかどうか、その場ではっきり分かります。</p>
+    <span class="note">✦ 迷ったら「おまかせ」ボタンでランダムリクエストもできるよ ✦</span>
+  </section>
+
+  <section class="search-card" aria-label="曲をさがす">
+    <div class="search-row">
+      <label class="search-box">
+        <span aria-hidden="true">🔍</span>
+        <input id="q" type="text" placeholder="曲名・アーティストで検索…" autocomplete="off" />
+        <button class="btn small ghost hidden" id="qClear" type="button" aria-label="検索をクリア">✕</button>
+      </label>
+      <button class="btn primary" id="randomBtn" type="button">🎲 おまかせ</button>
+    </div>
+    <div class="controls">
+      <div class="seg" role="group" aria-label="検索対象">
+        <button type="button" data-scope="all" class="on">すべて</button>
+        <button type="button" data-scope="name">曲名</button>
+        <button type="button" data-scope="artist">アーティスト</button>
+      </div>
+      <select id="sortSel" aria-label="並び替え">
+        <option value="artist">アーティスト順</option>
+        <option value="name">曲名順</option>
+        <option value="recent">最近歌った順</option>
+        <option value="notrecent">しばらく歌ってない順</option>
+      </select>
+      <select id="artistSel" aria-label="アーティストで絞り込み">
+        <option value="">アーティスト：すべて</option>
+      </select>
+    </div>
+    <div class="tabs" role="tablist" aria-label="タイプ">
+      <button class="tab on" type="button" data-type="">すべて<span class="cnt" id="cntAll">–</span></button>
+      <button class="tab" type="button" data-type="弾き語り">🎸 弾き語り<span class="cnt" id="cntHiki">–</span></button>
+      <button class="tab" type="button" data-type="カラオケ">🎤 カラオケ<span class="cnt" id="cntKara">–</span></button>
+    </div>
+    <div class="chips" id="artistChips"></div>
+  </section>
+
+  <div class="status-line">
+    <span class="count" id="resultCount"></span>
+    <span id="statusText">読み込み中…</span>
+    <span style="flex:1"></span>
+    <button class="btn small hidden" id="refreshBtn" type="button">↻ 最新に更新</button>
+  </div>
+
+  <div id="listArea">
+    <div class="grid" id="skeleton">
+      <div class="skel"><div style="width:70%"></div><div style="width:45%"></div><div style="width:55%"></div></div>
+      <div class="skel"><div style="width:60%"></div><div style="width:50%"></div><div style="width:40%"></div></div>
+      <div class="skel"><div style="width:75%"></div><div style="width:40%"></div><div style="width:50%"></div></div>
+      <div class="skel"><div style="width:55%"></div><div style="width:48%"></div><div style="width:45%"></div></div>
+      <div class="skel"><div style="width:68%"></div><div style="width:42%"></div><div style="width:52%"></div></div>
+      <div class="skel"><div style="width:62%"></div><div style="width:46%"></div><div style="width:44%"></div></div>
+    </div>
+    <div class="grid" id="grid"></div>
+    <div id="stateArea"></div>
+    <button class="btn loadmore hidden" id="moreBtn" type="button">もっと見る</button>
+  </div>
+
+  <section class="panel" id="myReqPanel">
+    <h2>✅ あなたのリクエスト</h2>
+    <p class="sub">このページで送ったリクエストがここに残ります。ここに表示されていれば、ちゃんと届いています。</p>
+    <div id="myReqList"><div class="myreq-empty">まだリクエストしていません。<br />気になる曲の「リクエスト」ボタンを押してみてね♪</div></div>
+  </section>
+
+  <section class="panel">
+    <h2>✉️ リストにない曲をリクエスト</h2>
+    <p class="sub">歌ってほしい曲がリストになかったら、ここから直接送れます。</p>
+    <form id="manualForm">
+      <div class="frow">
+        <input type="text" id="mName" placeholder="曲名 *" required />
+        <input type="text" id="mArtist" placeholder="アーティスト" />
+        <button class="btn primary" type="submit" id="mSubmit">リクエストを送る</button>
+      </div>
+      <div class="form-msg" id="mMsg"></div>
+    </form>
+  </section>
+
+  <footer>
+    <div class="sns">
+      <a href="https://x.com/HanamiYa_1108" target="_blank" rel="noopener">X（@HanamiYa_1108）</a>
+      <a href="https://www.youtube.com/@HanamiYa_1108" target="_blank" rel="noopener">YouTube</a>
+      <a href="https://www.instagram.com/HanamiYa_1108" target="_blank" rel="noopener">Instagram</a>
+    </div>
+    HanamiYa Songlist ♪
+  </footer>
+  </div><!-- /listenerView -->
+
+  <!-- ================= 配信者ページ（ログイン後に切り替わる別ページ） ================= -->
+  <div id="adminView" class="hidden">
+    <section class="admin-head">
+      <h2>👑 配信者ページ</h2>
+      <p>ログイン中です。ここは配信者専用ページ — 曲リストの管理に加えて、元のサイトの機能（曲追加・リクエスト管理・最終歌唱日の更新・配信スタート連携・ログ）が使えます。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="backToListenerBtn" type="button">← リスナー画面を見る</button>
+        <button class="btn ghost2" id="adminRefreshBtn" type="button">↻ 曲リストを再読み込み</button>
+        <button class="btn ghost2" id="logoutBtn" type="button">ログアウト</button>
+      </div>
+      <div class="admin-stats">
+        <span class="admin-stat">登録曲数<b id="statSongs">–</b></span>
+        <span class="admin-stat">あなたのリクエスト経由<b id="statMyReq">0件</b></span>
+        <span class="admin-stat">配信状態<b id="statLive">—</b></span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>🎵 曲を追加</h2>
+      <p class="sub">Notionの曲リストに新しい曲を追加します。タイプも一緒に登録できます。</p>
+      <form id="addForm">
+        <div class="frow">
+          <input type="text" id="aName" placeholder="曲名 *" required />
+          <input type="text" id="aArtist" placeholder="アーティスト" />
+        </div>
+        <div class="frow" style="margin-top:8px">
+          <select id="aStatus">
+            <option value="完成">完成</option>
+            <option value="練習中">練習中</option>
+            <option value="未着手">未着手</option>
+          </select>
+          <select id="aType">
+            <option value="">タイプ：なし</option>
+            <option value="カラオケ">カラオケ</option>
+            <option value="弾き語り">弾き語り</option>
+            <option value="カラオケ,弾き語り">カラオケ＋弾き語り</option>
+          </select>
+          <button class="btn primary" type="submit">追加する</button>
+        </div>
+        <div class="form-msg" id="addMsg"></div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2>📥 届いているリクエスト</h2>
+      <p class="sub">リスナーから届いたリクエストを確認・削除できます。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn small" id="loadReqBtn" type="button">リクエストを読み込む</button>
+        <span class="sub" id="reqAdminInfo" style="margin:0;align-self:center"></span>
+      </div>
+      <div id="reqAdminList" style="margin-top:6px"></div>
+    </section>
+
+    <section class="panel">
+      <h2>⏱ 配信スタート連携</h2>
+      <p class="sub">外部ツールからの配信開始を記録すると、リスナー画面に「配信中」バッジが出ます。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn small" id="extStartBtn" type="button">外部スタートを記録</button>
+        <button class="btn small" id="extClearBtn" type="button">クリア</button>
+        <span class="sub" id="extInfo" style="margin:0;align-self:center"></span>
+      </div>
+      <h3 style="margin:22px 0 8px;font-size:16px">📝 配信ログ</h3>
+      <form id="logForm">
+        <div class="frow">
+          <input type="text" id="logInput" placeholder="ログとして保存するテキスト" />
+          <button class="btn" type="submit">保存</button>
+          <button class="btn" type="button" id="logLoadBtn">読み込む</button>
+        </div>
+        <div class="form-msg" id="logMsg"></div>
+      </form>
+      <details>
+        <summary>⚠️ 曲が0件になるときのGAS修正コード（キャッシュ上限エラー対策）</summary>
+        <p class="sub" style="margin-top:8px">今のGASは曲リストをキャッシュに保存するとき <code>Argument too large</code> エラーで落ちることがあります（CacheServiceは1件あたり約100KBまで）。下のコードはキャッシュを分割保存する版です。GAS側の <b>getSongsFromNotion</b> をこれに差し替えて、再デプロイしてください。</p>
+        <pre class="code" id="gasFixCode">// --- 曲取得（分割キャッシュ版） ---
+function getSongsFromNotion(refresh = false) {
+  const cache = CacheService.getScriptCache();
+  const META = "song_list_meta";
+  if (refresh) {
+    const m = cache.get(META);
+    if (m) { const n = JSON.parse(m).chunks || 0;
+      for (let i = 0; i &lt; n; i++) cache.remove("song_list_" + i); }
+    cache.remove(META);
+  }
+  const meta = cache.get(META);
+  if (meta !== null) {
+    const n = JSON.parse(meta).chunks;
+    let joined = "";
+    for (let i = 0; i &lt; n; i++) {
+      const part = cache.get("song_list_" + i);
+      if (part === null) { joined = null; break; }
+      joined += part;
+    }
+    if (joined !== null) return JSON.parse(joined);
+  }
+  let allData = []; let hasMore = true; let nextCursor = undefined;
+  while (hasMore) {
+    const response = UrlFetchApp.fetch(
+      "https://api.notion.com/v1/databases/" + DATABASE_ID + "/query",
+      { method: "post",
+        headers: { "Authorization": "Bearer " + NOTION_TOKEN,
+          "Notion-Version": "2022-06-28", "Content-Type": "application/json" },
+        payload: JSON.stringify({ page_size: 100, start_cursor: nextCursor }) });
+    const res = JSON.parse(response.getContentText());
+    if (res.results) {
+      allData = allData.concat(res.results.map(p =&gt; ({
+        id: p.id,
+        name: p.properties["曲名"]?.title?.[0]?.plain_text || "No Title",
+        artist: p.properties["アーティスト"]?.rich_text?.[0]?.plain_text || "不明",
+        lastSung: p.properties["最後に歌った日"]?.date?.start || "1900-01-01",
+        ufret: p.properties["U-FRET"]?.url || "",
+        chordwiki: p.properties["Chordwiki"]?.url || "",
+        linne: p.properties["リンネのコードブック"]?.url || "",
+        type: p.properties["タイプ"]?.multi_select?.map(s =&gt; s.name).join(",") || ""
+      })));
+    }
+    hasMore = res.has_more; nextCursor = res.next_cursor;
+  }
+  const json = JSON.stringify(allData);
+  const CHUNK = 80000; const chunks = Math.ceil(json.length / CHUNK);
+  for (let i = 0; i &lt; chunks; i++)
+    cache.put("song_list_" + i, json.slice(i * CHUNK, (i + 1) * CHUNK), 21600);
+  cache.put(META, JSON.stringify({ chunks: chunks }), 21600);
+  return allData;
+}</pre>
+        <button class="btn small" id="copyGasBtn" type="button" style="margin-top:8px">コードをコピー</button>
+        <span class="form-msg" id="copyMsg"></span>
+      </details>
+    </section>
+
+    <section class="panel">
+      <h2>🎵 曲リスト（管理用）</h2>
+      <p class="sub">各曲の「🎤 歌った！」ボタンで最終歌唱日を今日に更新できます。リクエストボタンもそのまま使えます。</p>
+      <div class="admin-search">
+        <label class="search-box">
+          <span aria-hidden="true">🔍</span>
+          <input id="adminQ" type="text" placeholder="管理用リストで検索…" autocomplete="off" />
+        </label>
+      </div>
+      <div class="status-line" style="margin:6px 2px 10px"><span class="count" id="adminResultCount"></span><span id="adminStatusText"></span></div>
+      <div class="grid" id="adminGrid"></div>
+      <button class="btn loadmore hidden" id="adminMoreBtn" type="button">もっと見る</button>
+    </section>
+
+    <footer>HanamiYa Songlist ♪ 配信者ページ</footer>
+  </div><!-- /adminView -->
+</div>
+
+<button class="req-pill" id="reqPill" type="button">✅ リクエスト <span id="reqPillCnt">0</span>件 届いてます</button>
+<div id="toasts" aria-live="polite"></div>
+
+<!-- admin modal -->
+<div class="modal-bg" id="adminModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="配信者用パネル">
+    <div style="display:flex;align-items:center;gap:8px">
+      <h2 style="flex:1">🔑 配信者ログイン</h2>
+      <button class="btn small" id="adminCloseBtn" type="button">閉じる</button>
+    </div>
+
+    <div id="adminLogin">
+      <p class="sub">管理パスワードを入力してください。ログインすると配信者専用ページに切り替わります。パスワードは保存されません（開いている間だけ有効です）。</p>
+      <form id="loginForm">
+        <div class="frow">
+          <input type="password" id="passInput" placeholder="パスワード" autocomplete="current-password" />
+          <button class="btn primary" type="submit">ログインして配信者ページへ</button>
+        </div>
+        <div class="form-msg" id="loginMsg"></div>
+      </form>
+    </div>
+
+  </div>
+</div>
+
+<script>
+"use strict";
+var GAS_URL = "https://script.google.com/macros/s/AKfycbz7kW9twNTTsjRywwreARdfdpDFndIwYd2KPUenF7Yp3XhsIQH613qslACjCFxti2JiJw/exec";
+var OMORI = ["Mrs. GREEN APPLE", "Siip", "大森元貴"];
+var PAGE = 60;
+
+var state = {
+  songs: [], loaded: false, loadError: null,
+  q: "", scope: "all", type: "", artist: "", omori: false,
+  sort: "artist", shown: PAGE,
+  requested: {}, myRequests: [],
+  adminPass: null, adminQ: "", adminShown: PAGE, inAdminPage: false
+};
+
+/* ---------- JSONP ---------- */
+var cbSeq = 0;
+function jsonp(params, timeoutMs) {
+  return new Promise(function (resolve, reject) {
+    var cbName = "__gasCb" + (++cbSeq) + "_" + Date.now();
+    var script = document.createElement("script");
+    var timer = setTimeout(function () { cleanup(); reject(new Error("タイムアウトしました")); }, timeoutMs || 25000);
+    function cleanup() {
+      clearTimeout(timer);
+      try { delete window[cbName]; } catch (e) { window[cbName] = undefined; }
+      if (script.parentNode) script.parentNode.removeChild(script);
+    }
+    window[cbName] = function (data) { cleanup(); resolve(data); };
+    script.onerror = function () { cleanup(); reject(new Error("通信エラーが発生しました")); };
+    var qs = Object.keys(params).map(function (k) {
+      return encodeURIComponent(k) + "=" + encodeURIComponent(params[k] == null ? "" : params[k]);
+    }).join("&");
+    script.src = GAS_URL + "?" + qs + "&callback=" + cbName;
+    document.head.appendChild(script);
+  });
+}
+
+/* ---------- helpers ---------- */
+function $(id) { return document.getElementById(id); }
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function toHira(s) {
+  return String(s || "").replace(/[ァ-ヶ]/g, function (c) {
+    return String.fromCharCode(c.charCodeAt(0) - 0x60);
+  }).toLowerCase();
+}
+function norm(s) { return toHira(s).replace(/\s+/g, ""); }
+function daysSince(dateStr) {
+  if (!dateStr || dateStr <= "1900-01-01") return null;
+  var d = new Date(dateStr + "T00:00:00");
+  if (isNaN(d.getTime())) return null;
+  var now = new Date(); now.setHours(0, 0, 0, 0);
+  return Math.round((now - d) / 86400000);
+}
+function lastSungLabel(song) {
+  var d = daysSince(song.lastSung);
+  if (d === null) return { text: "まだ歌ってない", cls: "never" };
+  if (d === 0) return { text: "今日歌った♪", cls: "fresh" };
+  if (d === 1) return { text: "昨日歌った", cls: "fresh" };
+  if (d < 30) return { text: d + "日前に歌った", cls: "" };
+  if (d < 365) return { text: Math.floor(d / 30) + "ヶ月前に歌った", cls: "" };
+  return { text: Math.floor(d / 365) + "年以上前に歌った", cls: "" };
+}
+function toast(msg, kind) {
+  var t = document.createElement("div");
+  t.className = "toast" + (kind ? " " + kind : "");
+  t.textContent = msg;
+  $("toasts").appendChild(t);
+  setTimeout(function () { t.remove(); }, 5200);
+}
+
+/* ---------- filtering ---------- */
+function typeList(song) {
+  return String(song.type || "").split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+}
+function filtered() {
+  var q = norm(state.q);
+  var list = state.songs.filter(function (s) {
+    if (state.type && typeList(s).indexOf(state.type) < 0) return false;
+    if (state.omori && OMORI.indexOf(s.artist) < 0) return false;
+    if (state.artist && s.artist !== state.artist) return false;
+    if (q) {
+      if (state.scope === "name" && norm(s.name).indexOf(q) < 0) return false;
+      if (state.scope === "artist" && norm(s.artist).indexOf(q) < 0) return false;
+      if (state.scope === "all" && norm(s.name).indexOf(q) < 0 && norm(s.artist).indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+  var byJa = function (a, b) { return String(a).localeCompare(String(b), "ja"); };
+  if (state.sort === "artist") list.sort(function (a, b) { return byJa(a.artist, b.artist) || byJa(a.name, b.name); });
+  else if (state.sort === "name") list.sort(function (a, b) { return byJa(a.name, b.name); });
+  else if (state.sort === "recent") list.sort(function (a, b) { return String(b.lastSung).localeCompare(String(a.lastSung)); });
+  else if (state.sort === "notrecent") list.sort(function (a, b) { return String(a.lastSung).localeCompare(String(b.lastSung)); });
+  return list;
+}
+
+/* ---------- rendering ---------- */
+function songCard(song) {
+  var card = document.createElement("article");
+  card.className = "song" + (state.requested[song.id] ? " requested" : "");
+  var ls = lastSungLabel(song);
+  var types = typeList(song).map(function (t) {
+    var cls = t === "カラオケ" ? "karaoke" : (t === "弾き語り" ? "hiki" : "");
+    var ic = t === "カラオケ" ? "🎤 " : (t === "弾き語り" ? "🎸 " : "");
+    return '<span class="badge ' + cls + '">' + ic + esc(t) + "</span>";
+  }).join("");
+  var links = "";
+  if (song.ufret) links += '<a href="' + esc(song.ufret) + '" target="_blank" rel="noopener">U-FRET</a>';
+  if (song.chordwiki) links += '<a href="' + esc(song.chordwiki) + '" target="_blank" rel="noopener">Chordwiki</a>';
+  if (song.linne) links += '<a href="' + esc(song.linne) + '" target="_blank" rel="noopener">リンネ</a>';
+
+  var btnHtml;
+  if (state.requested[song.id] === "done") btnHtml = '<button class="req-btn done" type="button" disabled>✓ リクエスト済み</button>';
+  else if (state.requested[song.id] === "sending") btnHtml = '<button class="req-btn sending" type="button" disabled><span class="spinner"></span> 送信中…</button>';
+  else if (state.requested[song.id] === "failed") btnHtml = '<button class="req-btn failed" type="button">⚠ 送れませんでした｜もう一度</button>';
+  else btnHtml = '<button class="req-btn" type="button">🎵 リクエスト</button>';
+
+  card.innerHTML =
+    "<h3>" + esc(song.name) + "</h3>" +
+    '<div class="artist">' + esc(song.artist) + "</div>" +
+    '<div class="meta">' + types + '<span class="badge ' + ls.cls + '">🕐 ' + esc(ls.text) + "</span></div>" +
+    (links ? '<div class="links">' + links + "</div>" : "") +
+    btnHtml +
+    '<div class="admin-row"><button class="btn small" type="button" data-act="sung">🎤 歌った！（日付を更新）</button></div>';
+
+  var btn = card.querySelector(".req-btn");
+  btn.addEventListener("click", function () { sendRequest(song, card); });
+  var sungBtn = card.querySelector('[data-act="sung"]');
+  sungBtn.addEventListener("click", function () { markSung(song, sungBtn); });
+  return card;
+}
+
+function render() {
+  var grid = $("grid"), stateArea = $("stateArea");
+  grid.innerHTML = ""; stateArea.innerHTML = "";
+
+  if (!state.loaded) { $("resultCount").textContent = ""; return; }
+  if (state.inAdminPage) renderAdminList();
+
+  if (state.loadError) {
+    $("resultCount").textContent = "0 曲";
+    $("statusText").textContent = "読み込みに失敗しました";
+    var isCacheErr = /Argument too large/i.test(state.loadError);
+    stateArea.innerHTML =
+      '<div class="state-card"><div class="big">😿</div><h3>曲リストを読み込めませんでした</h3>' +
+      "<p>" + (isCacheErr
+        ? "GAS側でキャッシュ上限エラーが起きています（曲数が多いと発生します）。配信者の方は、右上の「🔑 配信者用」からログインして配信者ページ内にある<strong>修正コード</strong>でGASを直すと表示されます。"
+        : "通信エラーが起きました。少し待ってから「再読み込み」を押してみてください。") +
+      "<br /><code>" + esc(state.loadError) + "</code></p>" +
+      '<button class="btn primary" type="button" id="retryBtn">↻ 再読み込み</button></div>';
+    $("retryBtn").addEventListener("click", function () { loadSongs(false); });
+    $("moreBtn").classList.add("hidden");
+    return;
+  }
+
+  var list = filtered();
+  $("resultCount").textContent = list.length + " 曲";
+  $("statusText").textContent = state.songs.length + "曲の中から表示中";
+
+  if (list.length === 0) {
+    stateArea.innerHTML =
+      '<div class="state-card"><div class="big">🎵</div><h3>見つかりませんでした</h3>' +
+      "<p>検索ワードや絞り込みを変えてみてね。<br />リストにない曲は下のフォームから直接リクエストできます。</p></div>";
+    $("moreBtn").classList.add("hidden");
+    return;
+  }
+
+  var frag = document.createDocumentFragment();
+  list.slice(0, state.shown).forEach(function (s) { frag.appendChild(songCard(s)); });
+  grid.appendChild(frag);
+  $("moreBtn").classList.toggle("hidden", list.length <= state.shown);
+  if (list.length > state.shown) $("moreBtn").textContent = "もっと見る（あと " + (list.length - state.shown) + " 曲）";
+}
+
+function renderCounts() {
+  $("cntAll").textContent = state.songs.length + "曲";
+  $("cntHiki").textContent = state.songs.filter(function (s) { return typeList(s).indexOf("弾き語り") >= 0; }).length + "曲";
+  $("cntKara").textContent = state.songs.filter(function (s) { return typeList(s).indexOf("カラオケ") >= 0; }).length + "曲";
+}
+
+function renderArtistFilters() {
+  var counts = {};
+  state.songs.forEach(function (s) { counts[s.artist] = (counts[s.artist] || 0) + 1; });
+  var artists = Object.keys(counts).sort(function (a, b) { return counts[b] - counts[a] || a.localeCompare(b, "ja"); });
+
+  var sel = $("artistSel");
+  sel.innerHTML = '<option value="">アーティスト：すべて</option>';
+  artists.forEach(function (a) {
+    var o = document.createElement("option");
+    o.value = a; o.textContent = a + "（" + counts[a] + "）";
+    sel.appendChild(o);
+  });
+  sel.value = state.artist;
+
+  var chips = $("artistChips");
+  chips.innerHTML = "";
+  var omoriBtn = document.createElement("button");
+  omoriBtn.type = "button";
+  omoriBtn.className = "chip special" + (state.omori ? " on" : "");
+  omoriBtn.textContent = "💚 大森元貴グループ";
+  omoriBtn.addEventListener("click", function () {
+    state.omori = !state.omori; state.shown = PAGE; renderArtistFilters(); render();
+  });
+  chips.appendChild(omoriBtn);
+  artists.slice(0, 10).forEach(function (a) {
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (state.artist === a && !state.omori ? " on" : "");
+    b.textContent = a;
+    b.addEventListener("click", function () {
+      state.artist = state.artist === a ? "" : a;
+      state.omori = false; state.shown = PAGE;
+      renderArtistFilters(); render();
+    });
+    chips.appendChild(b);
+  });
+}
+
+function renderMyRequests() {
+  var box = $("myReqList");
+  if (state.myRequests.length === 0) {
+    box.innerHTML = '<div class="myreq-empty">まだリクエストしていません。<br />気になる曲の「リクエスト」ボタンを押してみてね♪</div>';
+  } else {
+    box.innerHTML = state.myRequests.slice().reverse().map(function (r) {
+      return '<div class="myreq-item"><span class="ok-ic">✓</span><span><b>' + esc(r.name) +
+        '</b> <span class="a">' + esc(r.artist) + '</span></span><time>' + esc(r.time) + "</time></div>";
+    }).join("");
+  }
+  $("reqPillCnt").textContent = state.myRequests.length;
+  $("reqPill").classList.toggle("show", state.myRequests.length > 0 && !state.inAdminPage);
+  var st = $("statMyReq"); if (st) st.textContent = state.myRequests.length + "件";
+}
+
+/* ---------- requests ---------- */
+function nowTime() {
+  var d = new Date();
+  return ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+}
+function addMyRequest(name, artist) {
+  state.myRequests.push({ name: name, artist: artist || "", time: nowTime() });
+  renderMyRequests();
+}
+function sendRequest(song, card) {
+  if (state.requested[song.id] === "sending" || state.requested[song.id] === "done") return;
+  state.requested[song.id] = "sending";
+  var btn = card.querySelector(".req-btn");
+  btn.className = "req-btn sending"; btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 送信中…';
+  jsonp({ action: "sendRequest", name: song.name, artist: song.artist }).then(function (res) {
+    if (res && (res.status === "success" || res.success)) {
+      state.requested[song.id] = "done";
+      card.classList.add("requested");
+      btn.className = "req-btn done"; btn.textContent = "✓ リクエスト済み";
+      addMyRequest(song.name, song.artist);
+      toast("🎵 「" + song.name + "」のリクエストを受け付けました！下の「あなたのリクエスト」にも残っています", "ok");
+    } else {
+      throw new Error((res && (res.message || res.error)) || "送信に失敗しました");
+    }
+  }).catch(function (err) {
+    state.requested[song.id] = "failed";
+    btn.className = "req-btn failed"; btn.disabled = false;
+    btn.textContent = "⚠ 送れませんでした｜もう一度";
+    toast("リクエストを送れませんでした：" + err.message + "（ボタンから再送できます）", "err");
+  });
+}
+
+/* ---------- loading ---------- */
+function loadSongs(refresh) {
+  state.loaded = false; state.loadError = null;
+  $("skeleton").classList.remove("hidden");
+  $("grid").innerHTML = ""; $("stateArea").innerHTML = "";
+  $("statusText").textContent = "読み込み中…";
+  $("resultCount").textContent = "";
+  jsonp({ action: "getSongs", refresh: refresh ? "true" : "false" }, 30000).then(function (res) {
+    $("skeleton").classList.add("hidden");
+    if (Array.isArray(res)) {
+      state.songs = res;
+      state.loaded = true;
+      $("refreshBtn").classList.remove("hidden");
+      renderCounts(); renderArtistFilters(); render();
+    } else {
+      state.loaded = true;
+      state.loadError = (res && (res.message || res.error)) || "不明なエラー";
+      render();
+    }
+  }).catch(function (err) {
+    $("skeleton").classList.add("hidden");
+    state.loaded = true; state.loadError = err.message;
+    render();
+  });
+}
+
+/* ---------- stream start ---------- */
+function checkStream() {
+  jsonp({ action: "checkExternalStart" }, 12000).then(function (res) {
+    var t = res && res.startTime ? parseInt(res.startTime, 10) : 0;
+    if (t && !isNaN(t)) {
+      var diff = Date.now() - t;
+      if (diff >= 0 && diff < 1000 * 60 * 60 * 24) {
+        var h = Math.floor(diff / 3600000), m = Math.floor((diff % 3600000) / 60000);
+        $("liveText").textContent = "配信中 " + (h > 0 ? h + "時間" : "") + m + "分";
+        $("liveBadge").classList.add("on");
+        $("extInfo").textContent = "記録あり：" + new Date(t).toLocaleString("ja-JP");
+        return;
+      }
+    }
+    $("liveBadge").classList.remove("on");
+  }).catch(function () { /* noop */ });
+}
+
+/* ---------- admin ---------- */
+function adminJsonp(params) {
+  params.password = state.adminPass;
+  params.pass = state.adminPass;
+  return jsonp(params);
+}
+function markSung(song, btn) {
+  if (!state.adminPass) { openAdmin(); toast("先に配信者ログインしてください"); return; }
+  btn.disabled = true; btn.textContent = "更新中…";
+  adminJsonp({ action: "updateDate", id: song.id }).then(function (res) {
+    if (res && (res.status === "success" || res.success)) {
+      song.lastSung = new Date().toLocaleDateString("sv-SE");
+      toast("🎤 「" + song.name + "」の最終歌唱日を今日にしました", "ok");
+      render();
+    } else { throw new Error((res && (res.message || res.error)) || "失敗"); }
+  }).catch(function (err) {
+    btn.disabled = false; btn.textContent = "🎤 歌った！（日付を更新）";
+    toast("更新できませんでした：" + err.message, "err");
+  });
+}
+function openAdmin() {
+  if (state.adminPass) { enterAdminPage(); return; }
+  $("adminModal").classList.add("open");
+  setTimeout(function(){ var i=$("passInput"); if(i) i.focus(); }, 60);
+}
+function closeAdmin() { $("adminModal").classList.remove("open"); }
+function enterAdminPage() {
+  state.inAdminPage = true;
+  document.body.classList.add("admin");
+  $("listenerView").classList.add("hidden");
+  $("adminView").classList.remove("hidden");
+  $("reqPill").classList.remove("show");
+  $("adminOpenBtn").textContent = "👑 配信者ページ";
+  closeAdmin();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  renderAdminList();
+  checkStream();
+}
+function showListenerPage() {
+  state.inAdminPage = false;
+  document.body.classList.remove("admin");
+  $("adminView").classList.add("hidden");
+  $("listenerView").classList.remove("hidden");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  renderMyRequests();
+  render();
+}
+function renderAdminList() {
+  var grid = $("adminGrid");
+  if (!grid) return;
+  $("statSongs").textContent = state.loaded ? state.songs.length + "曲" : "–";
+  $("statMyReq").textContent = state.myRequests.length + "件";
+  $("statLive").textContent = $("liveBadge").classList.contains("on") ? $("liveText").textContent : "未開始";
+  if (!state.loaded) { $("adminStatusText").textContent = "読み込み中…"; return; }
+  if (state.loadError) { $("adminStatusText").textContent = "読み込みエラー：" + state.loadError; grid.innerHTML = ""; return; }
+  var q = norm(state.adminQ);
+  var list = state.songs.filter(function (s) {
+    return !q || norm(s.name).indexOf(q) >= 0 || norm(s.artist).indexOf(q) >= 0;
+  });
+  $("adminResultCount").textContent = list.length + " 曲";
+  $("adminStatusText").textContent = "管理用リスト表示中";
+  grid.innerHTML = "";
+  var frag = document.createDocumentFragment();
+  list.slice(0, state.adminShown).forEach(function (s) { frag.appendChild(songCard(s)); });
+  grid.appendChild(frag);
+  $("adminMoreBtn").classList.toggle("hidden", list.length <= state.adminShown);
+  if (list.length > state.adminShown) $("adminMoreBtn").textContent = "もっと見る（あと " + (list.length - state.adminShown) + " 曲）";
+}
+
+/* ---------- events ---------- */
+var debounce = null;
+$("q").addEventListener("input", function (e) {
+  clearTimeout(debounce);
+  debounce = setTimeout(function () {
+    state.q = e.target.value; state.shown = PAGE;
+    $("qClear").classList.toggle("hidden", !state.q);
+    render();
+  }, 120);
+});
+$("qClear").addEventListener("click", function () {
+  $("q").value = ""; state.q = ""; state.shown = PAGE;
+  $("qClear").classList.add("hidden"); render(); $("q").focus();
+});
+document.querySelectorAll(".seg button").forEach(function (b) {
+  b.addEventListener("click", function () {
+    document.querySelectorAll(".seg button").forEach(function (x) { x.classList.remove("on"); });
+    b.classList.add("on"); state.scope = b.getAttribute("data-scope"); state.shown = PAGE; render();
+  });
+});
+$("sortSel").addEventListener("change", function (e) { state.sort = e.target.value; state.shown = PAGE; render(); });
+$("artistSel").addEventListener("change", function (e) {
+  state.artist = e.target.value; state.omori = false; state.shown = PAGE;
+  renderArtistFilters(); render();
+});
+document.querySelectorAll(".tab").forEach(function (t) {
+  t.addEventListener("click", function () {
+    document.querySelectorAll(".tab").forEach(function (x) { x.classList.remove("on"); });
+    t.classList.add("on"); state.type = t.getAttribute("data-type"); state.shown = PAGE; render();
+  });
+});
+$("moreBtn").addEventListener("click", function () { state.shown += PAGE; render(); });
+$("refreshBtn").addEventListener("click", function () { loadSongs(true); toast("最新の曲リストを読み込みます"); });
+$("randomBtn").addEventListener("click", function () {
+  var pool = filtered();
+  if (pool.length === 0) { toast("候補の曲がありません。絞り込みを変えてみてね"); return; }
+  var song = pool[Math.floor(Math.random() * pool.length)];
+  if (state.requested[song.id] === "done") { toast("🎲 おまかせで選ばれたのは「" + song.name + "」（リクエスト済み）"); return; }
+  if (confirmSendRandom(song)) { /* handled inside */ }
+});
+function confirmSendRandom(song) {
+  // ワンタップで送らず、選ばれた曲を目立たせてから自動送信する
+  toast("🎲 おまかせ：「" + song.name + " / " + song.artist + "」をリクエストします…");
+  state.q = ""; $("q").value = "";
+  state.type = ""; state.artist = ""; state.omori = false;
+  document.querySelectorAll(".tab").forEach(function (x, i) { x.classList.toggle("on", i === 0); });
+  state.shown = PAGE; renderArtistFilters(); render();
+  setTimeout(function () {
+    var cards = $("grid").children;
+    for (var i = 0; i < state.songs.length; i++) { /* find rendered card by re-render order */ break; }
+    var list = filtered();
+    var idx = list.indexOf(song);
+    if (idx >= 0 && idx < cards.length) {
+      cards[idx].scrollIntoView({ behavior: "smooth", block: "center" });
+      sendRequest(song, cards[idx]);
+    } else {
+      // 一覧に出ていない場合は直接送信し、結果だけを表示
+      state.requested[song.id] = "sending";
+      jsonp({ action: "sendRequest", name: song.name, artist: song.artist }).then(function (res) {
+        if (res && (res.status === "success" || res.success)) {
+          state.requested[song.id] = "done"; addMyRequest(song.name, song.artist);
+          toast("🎵 「" + song.name + "」のリクエストを受け付けました！", "ok"); render();
+        } else { throw new Error("失敗"); }
+      }).catch(function () {
+        state.requested[song.id] = "failed";
+        toast("おまかせリクエストを送れませんでした", "err"); render();
+      });
+    }
+  }, 350);
+  return true;
+}
+$("reqPill").addEventListener("click", function () {
+  $("myReqPanel").scrollIntoView({ behavior: "smooth", block: "center" });
+});
+
+$("manualForm").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var name = $("mName").value.trim(), artist = $("mArtist").value.trim();
+  var msg = $("mMsg"), btn = $("mSubmit");
+  if (!name) { msg.className = "form-msg err"; msg.textContent = "曲名を入力してください"; return; }
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> 送信中…';
+  msg.className = "form-msg"; msg.textContent = "";
+  jsonp({ action: "sendRequest", name: name, artist: artist }).then(function (res) {
+    if (res && (res.status === "success" || res.success)) {
+      msg.className = "form-msg ok";
+      msg.textContent = "✓ 「" + name + "」のリクエストを受け付けました！「あなたのリクエスト」にも追加しました。";
+      addMyRequest(name, artist);
+      $("mName").value = ""; $("mArtist").value = "";
+      toast("🎵 リクエストを受け付けました！", "ok");
+    } else { throw new Error((res && (res.message || res.error)) || "失敗"); }
+  }).catch(function (err) {
+    msg.className = "form-msg err";
+    msg.textContent = "送れませんでした：" + err.message + "　もう一度お試しください。";
+  }).then(function () { btn.disabled = false; btn.textContent = "リクエストを送る"; });
+});
+
+/* admin events */
+$("adminOpenBtn").addEventListener("click", openAdmin);
+$("adminCloseBtn").addEventListener("click", closeAdmin);
+$("adminModal").addEventListener("click", function (e) { if (e.target === this) closeAdmin(); });
+$("loginForm").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var pass = $("passInput").value, msg = $("loginMsg");
+  if (!pass) return;
+  msg.className = "form-msg"; msg.textContent = "確認中…";
+  jsonp({ action: "verifyAuth", password: pass, pass: pass }).then(function (res) {
+    if (res && res.success) {
+      state.adminPass = pass;
+      msg.textContent = "";
+      $("passInput").value = "";
+      toast("🔑 配信者ページに切り替わりました", "ok");
+      enterAdminPage();
+    } else {
+      msg.className = "form-msg err";
+      msg.textContent = "パスワードが違うみたいです";
+    }
+  }).catch(function (err) {
+    msg.className = "form-msg err"; msg.textContent = "確認できませんでした：" + err.message;
+  });
+});
+$("logoutBtn").addEventListener("click", function () {
+  state.adminPass = null;
+  $("adminOpenBtn").textContent = "🔑 配信者用";
+  $("passInput").value = "";
+  showListenerPage();
+  toast("ログアウトしました");
+});
+$("backToListenerBtn").addEventListener("click", showListenerPage);
+$("adminRefreshBtn").addEventListener("click", function () { loadSongs(true); toast("最新の曲リストを読み込みます"); });
+var adminDebounce = null;
+$("adminQ").addEventListener("input", function (e) {
+  clearTimeout(adminDebounce);
+  adminDebounce = setTimeout(function () { state.adminQ = e.target.value; state.adminShown = PAGE; renderAdminList(); }, 120);
+});
+$("adminMoreBtn").addEventListener("click", function () { state.adminShown += PAGE; renderAdminList(); });
+$("addForm").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var msg = $("addMsg");
+  msg.className = "form-msg"; msg.textContent = "追加中…";
+  adminJsonp({ action: "addSong", name: $("aName").value.trim(), artist: $("aArtist").value.trim(), status: $("aStatus").value, type: $("aType").value }).then(function (res) {
+    if (res && (res.status === "success" || res.success)) {
+      msg.className = "form-msg ok"; msg.textContent = "✓ 追加しました。リストを再読み込みします。";
+      $("aName").value = ""; $("aArtist").value = "";
+      setTimeout(function () { loadSongs(true); }, 600);
+    } else { throw new Error((res && (res.message || res.error)) || "失敗"); }
+  }).catch(function (err) { msg.className = "form-msg err"; msg.textContent = "追加できませんでした：" + err.message; });
+});
+$("loadReqBtn").addEventListener("click", function () {
+  var box = $("reqAdminList");
+  box.innerHTML = '<p class="sub">読み込み中…</p>';
+  adminJsonp({ action: "getRequests" }).then(function (res) {
+    if (!Array.isArray(res)) { throw new Error((res && (res.error || res.message)) || "取得失敗"); }
+    $("reqAdminInfo").textContent = res.length + "件";
+    if (res.length === 0) { box.innerHTML = '<p class="sub">リクエストはまだありません。</p>'; return; }
+    box.innerHTML = "";
+    res.forEach(function (r) {
+      var row = document.createElement("div");
+      row.className = "req-admin-item";
+      row.innerHTML = "<span style='flex:1'><b>" + esc(r.name) + "</b> <span class='a'>" + esc(r.artist || "") + "</span></span>";
+      var del = document.createElement("button");
+      del.className = "btn small"; del.type = "button"; del.textContent = "削除";
+      del.addEventListener("click", function () {
+        del.disabled = true; del.textContent = "削除中…";
+        adminJsonp({ action: "deleteRequest", id: r.id }).then(function () {
+          row.remove(); toast("リクエストを削除しました");
+        }).catch(function () { del.disabled = false; del.textContent = "削除"; toast("削除できませんでした", "err"); });
+      });
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+  }).catch(function (err) { box.innerHTML = '<p class="sub">取得できませんでした：' + esc(err.message) + "</p>"; });
+});
+$("extStartBtn").addEventListener("click", function () {
+  adminJsonp({ action: "startFromExternal" }).then(function () {
+    toast("⏱ 外部スタートを記録しました", "ok"); checkStream();
+  }).catch(function () { toast("記録できませんでした", "err"); });
+});
+$("extClearBtn").addEventListener("click", function () {
+  adminJsonp({ action: "clearExternalStart" }).then(function () {
+    $("liveBadge").classList.remove("on"); $("extInfo").textContent = "";
+    toast("外部スタートをクリアしました");
+  }).catch(function () { toast("クリアできませんでした", "err"); });
+});
+$("logForm").addEventListener("submit", function (e) {
+  e.preventDefault();
+  var msg = $("logMsg");
+  adminJsonp({ action: "saveLog", log: $("logInput").value }).then(function () {
+    msg.className = "form-msg ok"; msg.textContent = "✓ 保存しました";
+  }).catch(function (err) { msg.className = "form-msg err"; msg.textContent = "保存できませんでした：" + err.message; });
+});
+$("logLoadBtn").addEventListener("click", function () {
+  jsonp({ action: "getLog" }).then(function (res) {
+    $("logInput").value = (res && res.log) || "";
+    $("logMsg").className = "form-msg"; $("logMsg").textContent = "読み込みました";
+  }).catch(function () { $("logMsg").textContent = "読み込めませんでした"; });
+});
+$("copyGasBtn").addEventListener("click", function () {
+  var text = $("gasFixCode").textContent;
+  function done() { $("copyMsg").textContent = "コピーしました ✓"; }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(function () { fallback(); });
+  } else { fallback(); }
+  function fallback() {
+    var ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (e) { $("copyMsg").textContent = "コピーできませんでした"; }
+    ta.remove();
+  }
+});
+
+/* ---------- init ---------- */
+renderMyRequests();
+loadSongs(false);
+checkStream();
+</script>
+</body>
 </html>
