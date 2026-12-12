@@ -149,6 +149,52 @@ a { color: inherit; }
 .menu-section .popular-note { padding: 2px 20px 0; }
 .menu-section .popular-list { max-height: none; overflow: visible; padding: 4px 12px 6px; }
 .menu-section .popular-item { border-bottom: 1px solid var(--border); }
+.popular-more-btn {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 4px 12px 8px;
+  padding: 9px 12px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--amber);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: var(--font-body);
+  cursor: pointer;
+  text-align: center;
+}
+.popular-more-btn:hover { background: var(--bg-4); }
+.popular-more-btn:active { transform: scale(0.98); }
+
+/* 配信者: 画面上部の配信開始/終了バー */
+.admin-stream-bar {
+  flex-shrink: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+}
+.admin-stream-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 13px 16px;
+  border: none;
+  border-radius: var(--radius-lg);
+  font-size: 16px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  letter-spacing: 1px;
+  cursor: pointer;
+  color: #fff;
+}
+.admin-stream-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.admin-stream-btn--start { background: var(--amber); }
+.admin-stream-btn--start:hover { background: var(--accent-bright); }
+.admin-stream-btn--stop { background: var(--red); }
+.admin-stream-btn:active { transform: scale(0.98); }
 
 .logo__main {
   font-family: 'Orbitron', var(--font-body);

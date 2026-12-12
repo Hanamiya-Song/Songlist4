@@ -173,6 +173,7 @@ export default function App() {
   const [requestedSongs, setRequestedSongs] = useState([]); // 全員向け「リクエスト中」一覧 (曲名+アーティストのみ)
   const [popularity, setPopularity] = useState([]);
   const [popularityLoaded, setPopularityLoaded] = useState(false);
+  const [popularExpanded, setPopularExpanded] = useState(false); // 人気TOP10: 初期はトップ3のみ、「すべて見る」で展開
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [random20, setRandom20]     = useState([]);
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
@@ -815,7 +816,7 @@ export default function App() {
                 <Icon.Bell />
               </button>
             )}
-            <button className="icon-btn" onClick={() => setIsMenuOpen(true)} aria-label="メニュー">
+            <button className="icon-btn" onClick={() => { setPopularExpanded(false); setIsMenuOpen(true); }} aria-label="メニュー">
               <Icon.Menu />
             </button>
           </div>
@@ -824,6 +825,18 @@ export default function App() {
 
       {/* ── Main content ── */}
       <main className="main">
+
+        {/* 配信者: 配信開始/終了はスクロールなしで押せるよう画面上部に常設 */}
+        {isAdmin && (
+          <div className="admin-stream-bar">
+            <button
+              className={`admin-stream-btn ${isRunning ? 'admin-stream-btn--stop' : 'admin-stream-btn--start'}`}
+              onClick={toggleStream}
+            >
+              {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
+            </button>
+          </div>
+        )}
 
         {/* ═══ MUSIC VIEW ═══ */}
         {currentView === 'music' && (
@@ -1055,6 +1068,14 @@ export default function App() {
           <button className="icon-btn" onClick={() => setIsMenuOpen(false)}><Icon.X /></button>
         </div>
         <div className="side-menu__body">
+          {isAdmin && (
+            <button
+              className={`menu-link menu-link--stream ${isRunning ? 'menu-link--danger' : 'menu-link--go'}`}
+              onClick={toggleStream}
+            >
+              {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
+            </button>
+          )}
           <a href="https://x.com/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
             <Icon.Twitter /> X (Twitter)
           </a>
@@ -1072,32 +1093,35 @@ export default function App() {
             ) : popularity.length === 0 ? (
               <p className="empty-inline popular-empty">まだ集計中です。リクエストが届くとここに表示されます。</p>
             ) : (
-              <div className="popular-list">
-                {popularity.map((p, i) => (
+              <>
+                <div className="popular-list">
+                  {(popularExpanded ? popularity : popularity.slice(0, 3)).map((p, i) => (
+                    <button
+                      key={`${p.name}\u0000${p.artist}`}
+                      className="popular-item"
+                      onClick={() => { setSearchQuery(p.name); setIsMenuOpen(false); songListRef.current?.scrollTo({ top: 0 }); }}
+                    >
+                      <span className="popular-item__rank">{i + 1}</span>
+                      <div className="popular-item__info">
+                        <span className="popular-item__name">{p.name}</span>
+                        <span className="popular-item__artist">{p.artist}</span>
+                      </div>
+                      <span className="popular-item__count">{p.count}回</span>
+                    </button>
+                  ))}
+                </div>
+                {popularity.length > 3 && (
                   <button
-                    key={`${p.name}\u0000${p.artist}`}
-                    className="popular-item"
-                    onClick={() => { setSearchQuery(p.name); setIsMenuOpen(false); songListRef.current?.scrollTo({ top: 0 }); }}
+                    className="popular-more-btn"
+                    onClick={() => setPopularExpanded((v) => !v)}
+                    aria-expanded={popularExpanded}
                   >
-                    <span className="popular-item__rank">{i + 1}</span>
-                    <div className="popular-item__info">
-                      <span className="popular-item__name">{p.name}</span>
-                      <span className="popular-item__artist">{p.artist}</span>
-                    </div>
-                    <span className="popular-item__count">{p.count}回</span>
+                    {popularExpanded ? '閉じる ▲' : `すべて見る（あと${popularity.length - 3}曲） ▼`}
                   </button>
-                ))}
-              </div>
+                )}
+              </>
             )}
           </div>
-          {isAdmin && (
-            <button
-              className={`menu-link menu-link--stream ${isRunning ? 'menu-link--danger' : 'menu-link--go'}`}
-              onClick={toggleStream}
-            >
-              {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
-            </button>
-          )}
         </div>
         <div className="side-menu__footer">
           <button
