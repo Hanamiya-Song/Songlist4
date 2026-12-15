@@ -1,1 +1,15 @@
-{"content_scripts":[{"js":["content.js"],"matches":["https://twitcasting.tv/*"],"run_at":"document_idle"}],"description":"HanamiYa Songlistの配信ログを、ツイキャスの録画編集画面の概要欄に自動入力します。保存ボタンは自動で押しません。","host_permissions":["https://twitcasting.tv/*"],"manifest_version":3,"name":"HanamiYa ツイキャス概要欄ログ入力","permissions":["storage"],"version":"1.0.0"}
+{
+  "manifest_version": 3,
+  "name": "HanamiYa ツイキャス概要欄ログ入力",
+  "version": "1.1.0",
+  "description": "HanamiYa Songlistの配信ログを、ツイキャスの最新の録画の概要欄に自動で書き込みます。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://twitcasting.tv/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://twitcasting.tv/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

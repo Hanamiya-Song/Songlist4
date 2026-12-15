@@ -212,10 +212,9 @@ export default function App() {
   const [obsSettings, setObsSettings] = useState(loadObsSettings);
   const [obsStatus, setObsStatus]     = useState('disconnected'); // disconnected|connecting|connected|auth-error
   const [obsStreaming, setObsStreaming] = useState(null);
-  const [twitcastUrl, setTwitcastUrl] = useState(() => localStorage.getItem('twitcastingArchiveUrl') || '');
   const [pendingTwitcastUrl, setPendingTwitcastUrl] = useState('');
+  const [askTwitcastLog, setAskTwitcastLog] = useState(null); // STOP後に確認ダイアログへ渡すログ
   const obsSettingsRef   = useRef(obsSettings);
-  const twitcastUrlRef   = useRef(twitcastUrl);
   const isAdminRef       = useRef(isAdmin);
   const logTextRef       = useRef(logText);
   const obsWsRef         = useRef(null);
@@ -226,7 +225,6 @@ export default function App() {
   const obsConnectPromiseRef = useRef(null);
   const streamStartOffsetRef = useRef(0); // OBS経過時間にタイマーを合わせるための差分
   obsSettingsRef.current = obsSettings;
-  twitcastUrlRef.current = twitcastUrl;
   isAdminRef.current = isAdmin;
   logTextRef.current = logText;
 
@@ -282,23 +280,16 @@ export default function App() {
     });
   }, []);
 
-  const updateTwitcastUrl = useCallback((v) => {
-    setTwitcastUrl(v);
-    twitcastUrlRef.current = v;
-    localStorage.setItem('twitcastingArchiveUrl', v);
-  }, []);
-
   const saveLogToGas = useCallback(async (text) => {
     // GAS側 saveLog は STREAM_LOG にそのまま保存し、getLog 側で decodeURIComponent する
     const res = await callGAS({ action: 'saveLog', log: encodeURIComponent(text || '') }, false, true);
     return !!(res && res.status === 'success');
   }, [callGAS]);
 
-  const buildTwitcastUrl = useCallback((finalLog) => {
-    const base = (twitcastUrlRef.current || '').trim() || 'https://twitcasting.tv/';
-    const noHash = base.split('#')[0];
-    return `${noHash}#hanamiya_log=${encodeURIComponent(finalLog || '')}`;
-  }, []);
+  // URLを貼る設定は不要。ツイキャストップを開き、Chrome拡張が
+  // ログイン済みページ内のリンクを辿って最新の録画まで自動で進む。
+  const buildTwitcastUrl = useCallback((finalLog) =>
+    `https://twitcasting.tv/#hanamiya_log=${encodeURIComponent(finalLog || '')}&hanamiya_auto=1`, []);
 
   // サイト側の配信開始。OBSが既に配信中なら obsDurationMs でタイマーを合わせる。
   // ログのリセットは開始が成功してから（失敗時に前回ログを消さないため）。
@@ -314,6 +305,7 @@ export default function App() {
     isRunningRef.current = true;
     setSessionStats({ count: 0, start: effectiveStart });
     setPendingTwitcastUrl('');
+    setAskTwitcastLog(null);
     // OBS配信の途中から合流した場合は既存ログを消さない
     if (obsDurationMs < 60000) {
       setLogText('');
@@ -327,30 +319,16 @@ export default function App() {
 
   // サイト側の配信終了。
   // 順序が重要: ①最終ログを確保 → ②クリップボードコピー → ③GAS saveLog保存
-  // → ④ツイキャスへログを渡す（タブを開く/フォールバック）→ ⑤clearExternalStart
-  // → ⑥タイマー停止。ログ自体は画面に残し、次のSTARTでリセットする。
-  const stopSiteStream = useCallback(async ({ preopenedTab = null } = {}) => {
+  // → ④clearExternalStart → ⑤タイマー停止 → ⑥ツイキャスへ書き込むか確認。
+  // ログ自体は画面に残し、次のSTARTでリセットする。
+  // ツイキャスは自動で開かず、「はい」を押したときだけ開く。
+  const stopSiteStream = useCallback(async () => {
     const finalLog = logTextRef.current || '';
     let copied = false;
     if (finalLog) {
       try { await navigator.clipboard.writeText(finalLog); copied = true; } catch { /* 失敗しても続行 */ }
     }
     const saved = await saveLogToGas(finalLog);
-    if (finalLog) {
-      const url = buildTwitcastUrl(finalLog);
-      let opened = false;
-      if (preopenedTab && !preopenedTab.closed) {
-        try { preopenedTab.location.href = url; opened = true; } catch { /* fallthrough */ }
-      }
-      if (!opened) {
-        const w = window.open(url, '_blank');
-        if (w) opened = true;
-      }
-      if (!opened) setPendingTwitcastUrl(url);
-      else setPendingTwitcastUrl('');
-    } else if (preopenedTab && !preopenedTab.closed) {
-      try { preopenedTab.close(); } catch { /* ignore */ }
-    }
     await callGAS({ action: 'clearExternalStart' });
     setIsRunning(false);
     isRunningRef.current = false;
@@ -358,16 +336,28 @@ export default function App() {
     streamStartOffsetRef.current = 0;
     setStartTime(null);
     setTimerDisplay('00:00');
-    // ログは消さない（コピー/画像保存/ツイキャス貼り付けのため画面に残す）
+    // ログは消さない（コピー/画像保存/ツイキャス書き込みのため画面に残す）
     if (finalLog) localStorage.setItem('setlist_backup', finalLog);
     showToast(
       saved
-        ? (copied ? '配信を終了しました。ログをコピーしてツイキャスを開きました' : '配信を終了しました。ログを保存しました')
+        ? (copied ? '配信を終了しました。ログをコピーして保存しました' : '配信を終了しました。ログを保存しました')
         : '配信を終了しました。ログは画面に残っています（保存に失敗）',
       saved ? 'info' : 'error'
     );
+    if (finalLog.trim()) setAskTwitcastLog(finalLog);
     return true;
-  }, [buildTwitcastUrl, callGAS, saveLogToGas, showToast]);
+  }, [callGAS, saveLogToGas, showToast]);
+
+  // 確認ダイアログで「はい」を押したとき: クリック処理の中でツイキャスを開く
+  const confirmTwitcastWrite = useCallback(() => {
+    const finalLog = askTwitcastLog || logTextRef.current || '';
+    setAskTwitcastLog(null);
+    if (!finalLog.trim()) return;
+    const url = buildTwitcastUrl(finalLog);
+    const w = window.open(url, '_blank');
+    if (!w) setPendingTwitcastUrl(url);
+    else setPendingTwitcastUrl('');
+  }, [askTwitcastLog, buildTwitcastUrl]);
 
   const obsRequest = useCallback((requestType, requestData) => new Promise((resolve, reject) => {
     const ws = obsWsRef.current;
@@ -392,7 +382,7 @@ export default function App() {
     } else if (outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') {
       if (!isRunningRef.current || isMutatingRef.current) return;
       isMutatingRef.current = true;
-      try { await stopSiteStream({}); }
+      try { await stopSiteStream(); }
       finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
     }
   }, [startSiteStream, stopSiteStream]);
@@ -816,14 +806,6 @@ export default function App() {
 
     // ── STOP ──
     if (!window.confirm('配信を終了しますか？')) return;
-    // ポップアップブロック対策: クリック処理の中で先にタブを開いておく
-    let preopenedTab = null;
-    if ((logTextRef.current || '').trim()) {
-      preopenedTab = window.open('about:blank', '_blank');
-      if (preopenedTab) {
-        try { preopenedTab.document.write('<title>ログを保存中…</title><p style="font-family:sans-serif">ログを保存中…</p>'); } catch { /* ignore */ }
-      }
-    }
     isMutatingRef.current = true;
     try {
       if (settings.enabled && obsStatus === 'connected') {
@@ -835,11 +817,10 @@ export default function App() {
           setObsStreaming(false);
         }
       }
-      // ログ確保→コピー→saveLog→ツイキャス→タイマー停止 の順序は stopSiteStream 内で保証
-      await stopSiteStream({ preopenedTab });
+      // ログ確保→コピー→saveLog→タイマー停止→書き込み確認 の順序は stopSiteStream 内で保証
+      await stopSiteStream();
     } catch (e) {
       console.error(e);
-      if (preopenedTab && !preopenedTab.closed) { try { preopenedTab.close(); } catch { /* ignore */ } }
     } finally {
       setTimeout(() => { isMutatingRef.current = false; }, 2000);
       setIsMenuOpen(false);
@@ -1153,7 +1134,7 @@ export default function App() {
                 className="admin-stream-btn admin-stream-btn--twitcast"
                 onClick={() => { window.open(pendingTwitcastUrl, '_blank'); setPendingTwitcastUrl(''); }}
               >
-                ツイキャスを開いて概要欄にログを入れる
+                ツイキャスを開いて最新の録画にログを書き込む
               </button>
             )}
           </div>
@@ -1446,12 +1427,8 @@ export default function App() {
               <p className="obs-settings__note">
                 OBSの「表示 → ドック → カスタムブラウザドック」にこのサイトのURLを追加すると、OBSの中から操作できます。
               </p>
-              <label className="obs-settings__label">ツイキャスのアーカイブ／録画管理ページのURL
-                <input className="text-input obs-settings__input" type="url" value={twitcastUrl}
-                  onChange={(e) => updateTwitcastUrl(e.target.value)} placeholder="https://twitcasting.tv/…" />
-              </label>
               <p className="obs-settings__note">
-                配信終了（STOP）時にログをコピーして、このURLを新しいタブで開きます。Chrome拡張を入れていると、録画の編集画面で概要欄にログが自動入力されます（保存ボタンは自分で押してください）。
+                ツイキャスのURLを貼る必要はありません。配信終了（STOP）後に「最新の録画にログを書き込みますか？」と聞くので、「はい」を押すとChrome拡張が自動で最新の録画の概要欄にログを書き込みます。
               </p>
               <p className="obs-settings__note">
                 Chrome拡張の入れ方: ZIPを解凍し、Chromeで chrome://extensions を開き、デベロッパーモードをONにして「パッケージ化されていない拡張機能を読み込む」で解凍したフォルダを選んでください。
@@ -1518,6 +1495,19 @@ export default function App() {
       {/* ══════════════════════════════════════════════════════════════════════
           MODALS
       ══════════════════════════════════════════════════════════════════════ */}
+
+      {/* STOP後: ツイキャス最新録画への書き込み確認 */}
+      <Modal show={askTwitcastLog !== null} onClose={() => setAskTwitcastLog(null)} title="ツイキャスに書き込む" size="sm">
+        <p className="confirm-lead">ツイキャスの最新の録画にログを書き込みますか？</p>
+        <div className="btn-row">
+          <button className="action-btn action-btn--primary" onClick={confirmTwitcastWrite}>
+            はい、書き込む
+          </button>
+          <button className="action-btn" onClick={() => setAskTwitcastLog(null)}>
+            いいえ
+          </button>
+        </div>
+      </Modal>
 
       {/* Login */}
       <Modal show={activeModal === 'login'} onClose={() => closeModal(null)} title="ADMIN LOGIN" size="sm" keyboardSafe>
