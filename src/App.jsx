@@ -61,6 +61,28 @@ const fmtTime = (ms) => {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
 };
 
+// obs-websocket 認証用: SHA-256 → Base64
+const sha256Base64 = async (text) => {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  let bin = '';
+  new Uint8Array(buf).forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin);
+};
+
+const loadObsSettings = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('obsSettings') || '{}');
+    return {
+      enabled: !!v.enabled,
+      host: v.host || '127.0.0.1',
+      port: v.port || 4455,
+      password: v.password || '',
+    };
+  } catch {
+    return { enabled: false, host: '127.0.0.1', port: 4455, password: '' };
+  }
+};
+
 // ─── ICONS (inline SVG) ──────────────────────────────────────────────────────
 const Icon = {
   Music:   () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>,
@@ -186,6 +208,28 @@ export default function App() {
   const startTimeRef                = useRef(null);
   const isRunningRef                = useRef(false);
 
+  // OBS連携 / ツイキャス連携（設定はこの端末のlocalStorageのみ。外部に送らない）
+  const [obsSettings, setObsSettings] = useState(loadObsSettings);
+  const [obsStatus, setObsStatus]     = useState('disconnected'); // disconnected|connecting|connected|auth-error
+  const [obsStreaming, setObsStreaming] = useState(null);
+  const [twitcastUrl, setTwitcastUrl] = useState(() => localStorage.getItem('twitcastingArchiveUrl') || '');
+  const [pendingTwitcastUrl, setPendingTwitcastUrl] = useState('');
+  const obsSettingsRef   = useRef(obsSettings);
+  const twitcastUrlRef   = useRef(twitcastUrl);
+  const isAdminRef       = useRef(isAdmin);
+  const logTextRef       = useRef(logText);
+  const obsWsRef         = useRef(null);
+  const obsPendingRef    = useRef(new Map());
+  const obsReqSeqRef     = useRef(0);
+  const obsReconnectRef  = useRef(null);
+  const obsIntentionalCloseRef = useRef(false);
+  const obsConnectPromiseRef = useRef(null);
+  const streamStartOffsetRef = useRef(0); // OBS経過時間にタイマーを合わせるための差分
+  obsSettingsRef.current = obsSettings;
+  twitcastUrlRef.current = twitcastUrl;
+  isAdminRef.current = isAdmin;
+  logTextRef.current = logText;
+
   const adminPassRef                = useRef(null);
   const chatRef                     = useRef(null);
   const isMutatingRef = useRef(false);
@@ -212,7 +256,7 @@ export default function App() {
   const callGAS = useCallback(async (params, loading = false, silent = false) => {
     params.password = localStorage.getItem('adminPassword') || '';
     if (loading) setIsLoading(true);
-    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests'];
+    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests','saveLog'];
     if (adminActions.includes(params.action)) {
       params.password = localStorage.getItem('adminPassword') || '';
     }
@@ -226,6 +270,229 @@ export default function App() {
       if (loading) setIsLoading(false);
     }
   }, [showToast]);
+
+
+  // ── OBS連携 (obs-websocket v5) + 配信開始/終了の共通処理 ─────────────────
+  const updateObsSettings = useCallback((patch) => {
+    setObsSettings((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem('obsSettings', JSON.stringify(next));
+      obsSettingsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const updateTwitcastUrl = useCallback((v) => {
+    setTwitcastUrl(v);
+    twitcastUrlRef.current = v;
+    localStorage.setItem('twitcastingArchiveUrl', v);
+  }, []);
+
+  const saveLogToGas = useCallback(async (text) => {
+    // GAS側 saveLog は STREAM_LOG にそのまま保存し、getLog 側で decodeURIComponent する
+    const res = await callGAS({ action: 'saveLog', log: encodeURIComponent(text || '') }, false, true);
+    return !!(res && res.status === 'success');
+  }, [callGAS]);
+
+  const buildTwitcastUrl = useCallback((finalLog) => {
+    const base = (twitcastUrlRef.current || '').trim() || 'https://twitcasting.tv/';
+    const noHash = base.split('#')[0];
+    return `${noHash}#hanamiya_log=${encodeURIComponent(finalLog || '')}`;
+  }, []);
+
+  // サイト側の配信開始。OBSが既に配信中なら obsDurationMs でタイマーを合わせる。
+  // ログのリセットは開始が成功してから（失敗時に前回ログを消さないため）。
+  const startSiteStream = useCallback(async (obsDurationMs = 0) => {
+    const res = await callGAS({ action: 'startFromExternal' }, true);
+    if (!res?.startTime) { showToast('配信開始に失敗しました', 'error'); return false; }
+    const serverStart = parseInt(res.startTime, 10);
+    const effectiveStart = obsDurationMs > 0 ? Date.now() - obsDurationMs : serverStart;
+    streamStartOffsetRef.current = effectiveStart - serverStart;
+    startTimeRef.current = effectiveStart;
+    setStartTime(effectiveStart);
+    setIsRunning(true);
+    isRunningRef.current = true;
+    setSessionStats({ count: 0, start: effectiveStart });
+    setPendingTwitcastUrl('');
+    // OBS配信の途中から合流した場合は既存ログを消さない
+    if (obsDurationMs < 60000) {
+      setLogText('');
+      logTextRef.current = '';
+      localStorage.removeItem('setlist_backup');
+      await saveLogToGas('');
+    }
+    showToast('配信を開始しました！', 'success');
+    return true;
+  }, [callGAS, saveLogToGas, showToast]);
+
+  // サイト側の配信終了。
+  // 順序が重要: ①最終ログを確保 → ②クリップボードコピー → ③GAS saveLog保存
+  // → ④ツイキャスへログを渡す（タブを開く/フォールバック）→ ⑤clearExternalStart
+  // → ⑥タイマー停止。ログ自体は画面に残し、次のSTARTでリセットする。
+  const stopSiteStream = useCallback(async ({ preopenedTab = null } = {}) => {
+    const finalLog = logTextRef.current || '';
+    let copied = false;
+    if (finalLog) {
+      try { await navigator.clipboard.writeText(finalLog); copied = true; } catch { /* 失敗しても続行 */ }
+    }
+    const saved = await saveLogToGas(finalLog);
+    if (finalLog) {
+      const url = buildTwitcastUrl(finalLog);
+      let opened = false;
+      if (preopenedTab && !preopenedTab.closed) {
+        try { preopenedTab.location.href = url; opened = true; } catch { /* fallthrough */ }
+      }
+      if (!opened) {
+        const w = window.open(url, '_blank');
+        if (w) opened = true;
+      }
+      if (!opened) setPendingTwitcastUrl(url);
+      else setPendingTwitcastUrl('');
+    } else if (preopenedTab && !preopenedTab.closed) {
+      try { preopenedTab.close(); } catch { /* ignore */ }
+    }
+    await callGAS({ action: 'clearExternalStart' });
+    setIsRunning(false);
+    isRunningRef.current = false;
+    startTimeRef.current = null;
+    streamStartOffsetRef.current = 0;
+    setStartTime(null);
+    setTimerDisplay('00:00');
+    // ログは消さない（コピー/画像保存/ツイキャス貼り付けのため画面に残す）
+    if (finalLog) localStorage.setItem('setlist_backup', finalLog);
+    showToast(
+      saved
+        ? (copied ? '配信を終了しました。ログをコピーしてツイキャスを開きました' : '配信を終了しました。ログを保存しました')
+        : '配信を終了しました。ログは画面に残っています（保存に失敗）',
+      saved ? 'info' : 'error'
+    );
+    return true;
+  }, [buildTwitcastUrl, callGAS, saveLogToGas, showToast]);
+
+  const obsRequest = useCallback((requestType, requestData) => new Promise((resolve, reject) => {
+    const ws = obsWsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) { reject(new Error('OBS未接続')); return; }
+    const requestId = `req-${++obsReqSeqRef.current}-${Date.now()}`;
+    const timer = setTimeout(() => {
+      obsPendingRef.current.delete(requestId);
+      reject(new Error('OBS応答タイムアウト'));
+    }, 8000);
+    obsPendingRef.current.set(requestId, { resolve, reject, timer });
+    ws.send(JSON.stringify({ op: 6, d: { requestType, requestId, ...(requestData ? { requestData } : {}) } }));
+  }), []);
+
+  // OBS側で配信が始まった/終わったときにサイトを追随させる
+  const handleObsStreamState = useCallback(async (outputActive, outputState) => {
+    setObsStreaming(!!outputActive);
+    if (outputActive) {
+      if (isRunningRef.current || isMutatingRef.current) return;
+      isMutatingRef.current = true;
+      try { await startSiteStream(0); }
+      finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
+    } else if (outputState === 'OBS_WEBSOCKET_OUTPUT_STOPPED') {
+      if (!isRunningRef.current || isMutatingRef.current) return;
+      isMutatingRef.current = true;
+      try { await stopSiteStream({}); }
+      finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
+    }
+  }, [startSiteStream, stopSiteStream]);
+  const handleObsStreamStateRef = useRef(handleObsStreamState);
+  handleObsStreamStateRef.current = handleObsStreamState;
+
+  const disconnectObs = useCallback(() => {
+    obsIntentionalCloseRef.current = true;
+    if (obsReconnectRef.current) { clearTimeout(obsReconnectRef.current); obsReconnectRef.current = null; }
+    obsConnectPromiseRef.current = null;
+    const ws = obsWsRef.current;
+    obsWsRef.current = null;
+    if (ws) { try { ws.close(); } catch { /* ignore */ } }
+    setObsStatus('disconnected');
+    setObsStreaming(null);
+  }, []);
+
+  const connectObs = useCallback(() => {
+    if (obsConnectPromiseRef.current) return obsConnectPromiseRef.current;
+    const settings = obsSettingsRef.current;
+    const promise = new Promise((resolve, reject) => {
+      obsIntentionalCloseRef.current = false;
+      if (obsReconnectRef.current) { clearTimeout(obsReconnectRef.current); obsReconnectRef.current = null; }
+      const old = obsWsRef.current;
+      if (old) { try { old.close(); } catch { /* ignore */ } }
+      setObsStatus('connecting');
+      let settled = false;
+      const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+      const timer = setTimeout(() => fail(new Error('OBS接続タイムアウト')), 10000);
+      let ws;
+      try {
+        ws = new WebSocket(`ws://${settings.host || '127.0.0.1'}:${settings.port || 4455}`);
+      } catch (e) {
+        clearTimeout(timer);
+        setObsStatus('disconnected');
+        fail(e);
+        return;
+      }
+      obsWsRef.current = ws;
+      ws.onmessage = async (ev) => {
+        let msg;
+        try { msg = JSON.parse(ev.data); } catch { return; }
+        if (msg.op === 0) {
+          // Hello → Identify（認証ありの場合は challenge/salt でハッシュ）
+          const d = { rpcVersion: 1, eventSubscriptions: 65 }; // General | Outputs
+          const auth = msg.d?.authentication;
+          if (auth?.challenge && auth?.salt) {
+            try {
+              const secret = await sha256Base64((settings.password || '') + auth.salt);
+              d.authentication = await sha256Base64(secret + auth.challenge);
+            } catch (e) { clearTimeout(timer); fail(e); try { ws.close(); } catch { /* ignore */ } return; }
+          }
+          ws.send(JSON.stringify({ op: 1, d }));
+        } else if (msg.op === 2) {
+          // Identified
+          clearTimeout(timer);
+          setObsStatus('connected');
+          if (!settled) { settled = true; resolve(true); }
+          obsRequest('GetStreamStatus')
+            .then((st) => setObsStreaming(!!st?.outputActive))
+            .catch(() => {});
+        } else if (msg.op === 5) {
+          if (msg.d?.eventType === 'StreamStateChanged') {
+            handleObsStreamStateRef.current(!!msg.d.eventData?.outputActive, msg.d.eventData?.outputState);
+          }
+        } else if (msg.op === 7) {
+          const pending = obsPendingRef.current.get(msg.d?.requestId);
+          if (pending) {
+            obsPendingRef.current.delete(msg.d.requestId);
+            clearTimeout(pending.timer);
+            if (msg.d.requestStatus?.result) pending.resolve(msg.d.responseData || {});
+            else pending.reject(new Error(msg.d.requestStatus?.comment || 'OBSリクエスト失敗'));
+          }
+        }
+      };
+      ws.onerror = () => { /* onclose で処理 */ };
+      ws.onclose = (ev) => {
+        clearTimeout(timer);
+        if (obsWsRef.current === ws) obsWsRef.current = null;
+        obsPendingRef.current.forEach((pending) => { clearTimeout(pending.timer); pending.reject(new Error('OBS切断')); });
+        obsPendingRef.current.clear();
+        const authFailed = ev.code === 4009;
+        setObsStatus(authFailed ? 'auth-error' : 'disconnected');
+        setObsStreaming(null);
+        fail(new Error(authFailed ? 'OBSパスワードが違います' : 'OBSに接続できません'));
+        // 意図的な切断・認証失敗・無効・ログアウト時は自動再接続しない
+        if (!obsIntentionalCloseRef.current && !authFailed && obsSettingsRef.current.enabled && isAdminRef.current) {
+          obsReconnectRef.current = setTimeout(() => {
+            obsConnectPromiseRef.current = null;
+            connectObs().catch(() => {});
+          }, 5000);
+        }
+      };
+    });
+    obsConnectPromiseRef.current = promise;
+    promise.catch(() => {}).finally(() => {
+      if (obsConnectPromiseRef.current === promise) obsConnectPromiseRef.current = null;
+    });
+    return promise;
+  }, [obsRequest]);
 
   // ── fetch songs (失敗したら最大3回まで再試行) ─────────────────────────────
   const fetchData = useCallback(async (force = false) => {
@@ -260,11 +527,12 @@ export default function App() {
     const res = await callGAS({ action: 'checkExternalStart' });
     const serverStart = res?.startTime ? parseInt(res.startTime, 10) : null;
 
-    // サーバ側が停止状態なら端末側も停止
+    // サーバ側が停止状態なら端末側も停止（ログは消さない）
     if (!serverStart) {
       if (isRunningRef.current || startTimeRef.current) {
         isRunningRef.current = false;
         startTimeRef.current = null;
+        streamStartOffsetRef.current = 0;
         setIsRunning(false);
         setStartTime(null);
         setTimerDisplay('00:00');
@@ -272,11 +540,11 @@ export default function App() {
       return;
     }
     
-
-    // サーバ側が開始状態なら同期
-    if (startTimeRef.current !== serverStart) {
-      startTimeRef.current = serverStart;
-      setStartTime(serverStart);
+    // サーバ側が開始状態なら同期（OBS経過時間に合わせた差分を維持）
+    const effectiveStart = serverStart + streamStartOffsetRef.current;
+    if (startTimeRef.current !== effectiveStart) {
+      startTimeRef.current = effectiveStart;
+      setStartTime(effectiveStart);
     }
     if (!isRunningRef.current) {
       isRunningRef.current = true;
@@ -286,7 +554,14 @@ export default function App() {
     // 配信中かつサーバーにログがある時だけ同期（空文字で上書きしない）
     const logRes = await callGAS({ action: 'getLog' });
     if (logRes && logRes.log) {
-      setLogText(decodeURIComponent(logRes.log));
+      try {
+        const decoded = decodeURIComponent(logRes.log);
+        if (decoded && decoded !== logTextRef.current) {
+          setLogText(decoded);
+          logTextRef.current = decoded;
+          localStorage.setItem('setlist_backup', decoded);
+        }
+      } catch { /* ignore */ }
     }
   }, [callGAS]);
 
@@ -356,6 +631,17 @@ export default function App() {
   }
   return () => clearInterval(reqI);
 }, [isAdmin, checkRequests]);
+
+  // OBS連携: 配信者ログイン中かつ有効なときだけ接続する
+  useEffect(() => {
+    if (isAdmin && obsSettings.enabled) {
+      connectObs().catch(() => {});
+      return () => disconnectObs();
+    }
+    disconnectObs();
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, obsSettings.enabled]);
 
   // 「リクエスト中」表示と人気ランキングはログイン不要・全員向けにポーリング
   useEffect(() => {
@@ -498,48 +784,64 @@ export default function App() {
 
   const toggleStream = async () => {
     if (isMutatingRef.current) return; // 二重動作防止
-    isMutatingRef.current = true;      // ★同期ロック開始！
-  
-    try {
-      if (!isRunning) {
-        const res = await callGAS({ action: 'startFromExternal' }, true);
-        if (res?.startTime) {
-          const st = parseInt(res.startTime, 10);
-          startTimeRef.current = st;
-          setStartTime(st);
-          setIsRunning(true);
-          isRunningRef.current = true;
-          setSessionStats({ count: 0, start: st });
-          showToast('配信を開始しました！', 'success');
-        }
-      } else {
-        if (!window.confirm('配信を終了しますか？')) {
-          isMutatingRef.current = false; // キャンセル時は即ロック解除
-          return;
-        }
-  
-        // まず手元の表示を即座に消す
-        setIsRunning(false);
-        isRunningRef.current = false;
-        startTimeRef.current = null;
-        setStartTime(null);
-        setTimerDisplay('00:00');
-  
-        // GAS側に停止を伝える
-        await callGAS({ action: 'clearExternalStart' });
-        
-        localStorage.removeItem('setlist_backup');
-        setLogText('');
-        setSessionStats({ count: 0, start: null });
-        showToast('配信を終了しました', 'info');
+    const settings = obsSettingsRef.current;
+
+    if (!isRunning) {
+      // ── START ──
+      if (settings.enabled && obsStatus !== 'connected') {
+        if (!window.confirm('OBSに接続できていません。サイトだけ開始しますか？')) return;
       }
+      isMutatingRef.current = true;
+      try {
+        let obsDurationMs = 0;
+        if (settings.enabled && obsStatus === 'connected') {
+          const st = await obsRequest('GetStreamStatus').catch(() => null);
+          if (st?.outputActive) {
+            obsDurationMs = st.outputDuration || 0;
+          } else {
+            await obsRequest('StartStream');
+            setObsStreaming(true);
+          }
+        }
+        await startSiteStream(obsDurationMs);
+      } catch (e) {
+        console.error(e);
+        showToast(`OBSの配信開始に失敗しました: ${e.message || e}`, 'error');
+      } finally {
+        setTimeout(() => { isMutatingRef.current = false; }, 2000);
+        setIsMenuOpen(false);
+      }
+      return;
+    }
+
+    // ── STOP ──
+    if (!window.confirm('配信を終了しますか？')) return;
+    // ポップアップブロック対策: クリック処理の中で先にタブを開いておく
+    let preopenedTab = null;
+    if ((logTextRef.current || '').trim()) {
+      preopenedTab = window.open('about:blank', '_blank');
+      if (preopenedTab) {
+        try { preopenedTab.document.write('<title>ログを保存中…</title><p style="font-family:sans-serif">ログを保存中…</p>'); } catch { /* ignore */ }
+      }
+    }
+    isMutatingRef.current = true;
+    try {
+      if (settings.enabled && obsStatus === 'connected') {
+        const st = await obsRequest('GetStreamStatus').catch(() => null);
+        if (st?.outputActive) {
+          await obsRequest('StopStream').catch((e) => {
+            showToast(`OBSの配信終了に失敗しました: ${e.message || e}`, 'error');
+          });
+          setObsStreaming(false);
+        }
+      }
+      // ログ確保→コピー→saveLog→ツイキャス→タイマー停止 の順序は stopSiteStream 内で保証
+      await stopSiteStream({ preopenedTab });
     } catch (e) {
       console.error(e);
+      if (preopenedTab && !preopenedTab.closed) { try { preopenedTab.close(); } catch { /* ignore */ } }
     } finally {
-      // ★重要：GAS側の処理が反映されるまで少し待ってからロックを解除する
-      setTimeout(() => {
-        isMutatingRef.current = false;
-      }, 2000); 
+      setTimeout(() => { isMutatingRef.current = false; }, 2000);
       setIsMenuOpen(false);
     }
   };
@@ -550,13 +852,15 @@ export default function App() {
     isMutatingRef.current = true; // ロック開始
     
     const line = `${timerDisplay}  ${selectedSong.name || '無名'}\n`;
-    const next = logText + line;
+    const next = (logTextRef.current || '') + line;
     setLogText(next);
+    logTextRef.current = next;
     localStorage.setItem('setlist_backup', next);
     setSessionStats((p) => ({ ...p, count: p.count + 1 }));
     showToast(`♪ ${selectedSong.name} を記録しました`, 'success');
   
     try {
+      await saveLogToGas(next);
       if (selectedSong.id) {
         await callGAS({ action: 'updateDate', id: selectedSong.id });
         setSongs((prev) => prev.map((s) => s.id === selectedSong.id ? { ...s, lastSung: new Date().toISOString().slice(0, 10) } : s));
@@ -835,6 +1139,23 @@ export default function App() {
             >
               {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
             </button>
+            {obsSettings.enabled && (
+              <div className="obs-status-line">
+                OBS: {obsStatus === 'connected'
+                  ? `接続済み${obsStreaming ? '・配信中' : '・停止中'}`
+                  : obsStatus === 'connecting' ? '接続中…'
+                  : obsStatus === 'auth-error' ? 'パスワードが違います'
+                  : '未接続'}
+              </div>
+            )}
+            {pendingTwitcastUrl && (
+              <button
+                className="admin-stream-btn admin-stream-btn--twitcast"
+                onClick={() => { window.open(pendingTwitcastUrl, '_blank'); setPendingTwitcastUrl(''); }}
+              >
+                ツイキャスを開いて概要欄にログを入れる
+              </button>
+            )}
           </div>
         )}
 
@@ -1075,6 +1396,67 @@ export default function App() {
             >
               {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
             </button>
+          )}
+          {isAdmin && (
+            <div className="menu-section obs-settings">
+              <span className="menu-section__title">OBS連携・ツイキャス</span>
+              <label className="obs-settings__row obs-settings__row--check">
+                <input
+                  type="checkbox"
+                  checked={obsSettings.enabled}
+                  onChange={(e) => updateObsSettings({ enabled: e.target.checked })}
+                />
+                <span>OBS連携を有効にする（ワンボタンで配信とログを連動）</span>
+              </label>
+              <div className="obs-settings__status">
+                状態: {!obsSettings.enabled ? '無効'
+                  : obsStatus === 'connected' ? `接続済み${obsStreaming ? '・配信中' : '・停止中'}`
+                  : obsStatus === 'connecting' ? '接続中…'
+                  : obsStatus === 'auth-error' ? 'パスワードが違います'
+                  : '未接続'}
+              </div>
+              <label className="obs-settings__label">ホスト
+                <input className="text-input obs-settings__input" type="text" value={obsSettings.host}
+                  onChange={(e) => updateObsSettings({ host: e.target.value })} placeholder="127.0.0.1" />
+              </label>
+              <label className="obs-settings__label">ポート
+                <input className="text-input obs-settings__input" type="number" value={obsSettings.port}
+                  onChange={(e) => updateObsSettings({ port: Number(e.target.value) || 4455 })} placeholder="4455" />
+              </label>
+              <label className="obs-settings__label">obs-websocket パスワード
+                <input className="text-input obs-settings__input" type="password" value={obsSettings.password}
+                  onChange={(e) => updateObsSettings({ password: e.target.value })} placeholder="OBSで設定したパスワード" autoComplete="off" />
+              </label>
+              <button
+                className="popular-more-btn"
+                onClick={async () => {
+                  if (!obsSettings.enabled) updateObsSettings({ enabled: true });
+                  disconnectObs();
+                  // 設定反映後に接続し直す
+                  setTimeout(() => {
+                    connectObs()
+                      .then(() => showToast('OBSに接続しました', 'success'))
+                      .catch((e) => showToast(`OBSに接続できません: ${e.message || e}`, 'error'));
+                  }, 50);
+                }}
+              >接続テスト</button>
+              <p className="obs-settings__note">
+                OBSの「ツール → obs-websocket設定」で「WebSocketサーバーを有効にする」にチェックし、パスワードをここに入れてください。設定とパスワードはこの端末のブラウザにだけ保存されます。
+              </p>
+              <p className="obs-settings__note">
+                OBSの「表示 → ドック → カスタムブラウザドック」にこのサイトのURLを追加すると、OBSの中から操作できます。
+              </p>
+              <label className="obs-settings__label">ツイキャスのアーカイブ／録画管理ページのURL
+                <input className="text-input obs-settings__input" type="url" value={twitcastUrl}
+                  onChange={(e) => updateTwitcastUrl(e.target.value)} placeholder="https://twitcasting.tv/…" />
+              </label>
+              <p className="obs-settings__note">
+                配信終了（STOP）時にログをコピーして、このURLを新しいタブで開きます。Chrome拡張を入れていると、録画の編集画面で概要欄にログが自動入力されます（保存ボタンは自分で押してください）。
+              </p>
+              <p className="obs-settings__note">
+                Chrome拡張の入れ方: ZIPを解凍し、Chromeで chrome://extensions を開き、デベロッパーモードをONにして「パッケージ化されていない拡張機能を読み込む」で解凍したフォルダを選んでください。
+              </p>
+            </div>
           )}
           <a href="https://x.com/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
             <Icon.Twitter /> X (Twitter)
