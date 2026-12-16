@@ -18,6 +18,10 @@
 //   タイマー・ログが自動で始まり、終了で止まって書き込み確認が出る。
 //   スマホ配信でも効くため、配信開始と同時にGASを叩くショートカットは不要になる。
 //   設定手順は gas/WEBHOOK-SETUP.md を参照。
+// ・曲追加時にコード譜リンクを自動で探してNotionに保存する。
+//   U-FRET／ChordWiki／リンネのコードブックの曲ページを探し、
+//   見つからなければ検索ページ等へのリンクを保存するので、
+//   追加した曲には必ず3つともリンクが付く。取得に失敗しても曲追加は成功する。
 //
 // 1. 今使っているGASエディタのコードをこの内容で全置き換えする
 // 2. 下の設定行に、今のGASに書いてある値とツイキャスWebhook用の値を入れる
@@ -152,8 +156,7 @@ updateLastSungDate(e.parameter.id);
 result = { status: "success"};
 }
 else if (action === "addSong") {
-addSongToNotion(e.parameter.name, e.parameter.artist, e.parameter.status, e.parameter.type);
-result = { status: "success"};
+result = addSongToNotion(e.parameter.name, e.parameter.artist, e.parameter.status, e.parameter.type);
 }
 else if (action === "saveLog") {
 props.setProperty("STREAM_LOG", e.parameter.log || "");
@@ -330,6 +333,175 @@ putChunkedCache(cache, cacheKey, JSON.stringify(allData));
 return allData;
 }
 
+// ---------- コード譜リンク自動付与 ----------
+// 曲追加時に U-FRET / ChordWiki / リンネのコードブック の曲ページを探し、
+// Notionの「U-FRET」「Chordwiki」「リンネのコードブック」に保存する。
+// 曲ページが見つからなければ検索ページ（リンネはアーティスト曲一覧）への
+// リンクを保存するので、追加した曲には必ず3つともリンクが付く。
+// 取得に失敗しても曲追加自体は止めない（検索リンクだけ保存する）。
+//
+// 実在ページで確認した形式:
+// ・U-FRET検索: https://www.ufret.jp/search.php?key=曲名+アーティスト
+//   結果のリンクは /song.php?data=数値、リンク文字は「曲名 / アーティスト」
+// ・ChordWiki曲ページ: https://ja.chordwiki.org/wiki/曲名
+//   存在しない曲名だとタイトル検索結果ページになり
+//   「…をタイトルに含む曲は見つかりませんでした」と表示される
+// ・ChordWiki検索: https://ja.chordwiki.org/wiki.cgi?c=find&t=曲名
+// ・リンネ アーティスト曲一覧:
+//   https://www.chord-rinne.jp/artist_song_list.php?art_id=アーティスト名
+//   結果のリンクは scode.php?id=数値、リンク文字は「曲名 アーティスト」
+
+// アーティスト欄がジャンル名などで、特定のアーティストを指さない場合
+var CHORD_GENERIC_ARTISTS = ["", "不明", "ボカロ", "洋楽", "ジブリ", "童謡", "アニメ", "その他"];
+
+function isGenericArtist_(artist) {
+return CHORD_GENERIC_ARTISTS.indexOf(String(artist || "").trim()) !== -1;
+}
+
+// 曲名・アーティストの照合用正規化:
+// NFKC・小文字化・feat.以降の除去・空白と記号の除去。
+// 「初心者ver」のような版の違いは残す（通常版を優先するため）。
+function normalizeChordKey_(str) {
+if (!str) return "";
+var t = String(str).normalize("NFKC").toLowerCase();
+t = t.replace(/\s*(feat\.?|ft\.?|featuring)\b.*$/i, "");
+t = t.replace(/[\s　・･.,、。!！?？:：;；'"’‘“”\-‐‑‒–—―_~〜/／\\|｜&＆+＋*＊#＃@＠()（）【】\[\]]/g, "");
+return t;
+}
+
+function decodeHtmlEntities_(str) {
+return String(str || "")
+.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+.replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&nbsp;/g, " ");
+}
+
+// HTMLからリンクを {href, lines:[リンク文字の行...]} の形で取り出す
+function extractAnchors_(html) {
+var out = [];
+var re = /<a\s[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+var m;
+while ((m = re.exec(html)) !== null) {
+var text = decodeHtmlEntities_(m[2].replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, " "));
+var lines = text.split("\n").map(function (s) { return s.replace(/\s+/g, " ").trim(); })
+.filter(function (s) { return !!s; });
+out.push({ href: decodeHtmlEntities_(m[1]), lines: lines, text: lines.join(" ") });
+}
+return out;
+}
+
+// 候補リンクから曲名・アーティストが一致するものを選ぶ。
+// リンク文字の1行目=曲名、残り=アーティストを想定（U-FRET／リンネ共通）。
+// 曲名が完全一致し、アーティストが特定できる場合はアーティストも一致した
+// ものだけを返す。怪しい場合は null（検索リンクに留める）。
+function pickChordLink_(anchors, hrefPattern, name, artist) {
+var nameKey = normalizeChordKey_(name);
+var artistKey = isGenericArtist_(artist) ? "" : normalizeChordKey_(artist);
+var titleOnly = null;
+for (var i = 0; i < anchors.length; i++) {
+var a = anchors[i];
+if (!hrefPattern.test(a.href)) continue;
+if (!a.lines.length) continue;
+if (normalizeChordKey_(a.lines[0]) !== nameKey) continue;
+var candArtist = a.lines.slice(1).join(" ");
+if (!artistKey) {
+// アーティストがジャンル名等の場合: 曲名完全一致の最初の候補
+if (!titleOnly) titleOnly = a;
+continue;
+}
+if (normalizeChordKey_(candArtist) === artistKey) return a;
+}
+return titleOnly;
+}
+
+function ufretSearchUrl_(name, artist) {
+// 「ボカロ」等のジャンル名でも検索語に入れると、関係ないカバーより
+// 原曲が上位に来やすい（例: 千本桜+ボカロ → 黒うさPが先頭）。
+var a = String(artist || "").trim();
+var q = a && a !== "不明" ? name + " " + a : name;
+return "https://www.ufret.jp/search.php?key=" + encodeURIComponent(q).replace(/%20/g, "+");
+}
+
+function chordwikiSearchUrl_(name) {
+return "https://ja.chordwiki.org/wiki.cgi?c=find&t=" + encodeURIComponent(name);
+}
+
+function rinneFallbackUrl_(artist) {
+var a = String(artist || "").trim();
+if (a === "ボカロ") return "https://www.chord-rinne.jp/category_list.php?category=" + encodeURIComponent("ボカロ");
+if (isGenericArtist_(a)) return "https://www.chord-rinne.jp/";
+return "https://www.chord-rinne.jp/artist_song_list.php?art_id=" + encodeURIComponent(a);
+}
+
+// ChordWikiの wiki/曲名 が実在する曲ページかどうか。
+// 存在しない場合は検索結果ページ（見つかりませんでした）になる。
+// 同名の別アーティストの曲を付けないよう、アーティスト名の出現も確認する。
+function isChordWikiSongPage_(html, name, artist) {
+if (!html) return false;
+if (html.indexOf("見つかりませんでした") !== -1) return false;
+if (html.indexOf("Just a moment") !== -1) return false; // bot判定ページ
+var text = decodeHtmlEntities_(html.replace(/<[^>]+>/g, " "));
+if (normalizeChordKey_(text).indexOf(normalizeChordKey_(name)) === -1) return false;
+if (!isGenericArtist_(artist) &&
+normalizeChordKey_(text).indexOf(normalizeChordKey_(artist)) === -1) return false;
+return true;
+}
+
+// 3サービス分のリンクを解決する。戻り値:
+// { ufret:{url,found}, chordwiki:{url,found}, linne:{url,found} }
+// found=true は曲ページ、false は検索ページ等へのリンク。
+// 取得は fetchAll で並行に行い、失敗しても検索リンクで必ず3つ返す。
+function resolveChordLinks_(name, artist) {
+var result = {
+ufret: { url: ufretSearchUrl_(name, artist), found: false },
+chordwiki: { url: chordwikiSearchUrl_(name), found: false },
+linne: { url: rinneFallbackUrl_(artist), found: false }
+};
+var requests = [];
+var kinds = [];
+requests.push({ url: result.ufret.url, muteHttpExceptions: true, followRedirects: true });
+kinds.push("ufret");
+requests.push({ url: "https://ja.chordwiki.org/wiki/" + encodeURIComponent(name), muteHttpExceptions: true, followRedirects: true });
+kinds.push("chordwiki");
+if (!isGenericArtist_(artist)) {
+requests.push({ url: result.linne.url, muteHttpExceptions: true, followRedirects: true });
+kinds.push("linne");
+}
+
+var responses;
+try {
+responses = UrlFetchApp.fetchAll(requests);
+} catch (e) {
+return result; // 取得自体に失敗したら検索リンクだけ保存する
+}
+
+for (var i = 0; i < responses.length; i++) {
+try {
+var res = responses[i];
+if (!res || res.getResponseCode() !== 200) continue;
+var html = res.getContentText();
+if (kinds[i] === "ufret") {
+var hit = pickChordLink_(extractAnchors_(html), /song\.php\?data=\d+/, name, artist);
+if (hit) {
+result.ufret = { url: "https://www.ufret.jp" + (hit.href.charAt(0) === "/" ? hit.href : "/" + hit.href), found: true };
+}
+} else if (kinds[i] === "chordwiki") {
+if (isChordWikiSongPage_(html, name, artist)) {
+result.chordwiki = { url: "https://ja.chordwiki.org/wiki/" + encodeURIComponent(name), found: true };
+}
+} else if (kinds[i] === "linne") {
+var rhit = pickChordLink_(extractAnchors_(html), /scode\.php\?id=\d+/, name, artist);
+if (rhit) {
+var path = rhit.href.replace(/^\.?\//, "");
+result.linne = { url: "https://www.chord-rinne.jp/" + path, found: true };
+}
+}
+} catch (e2) {
+// 1サービスの失敗で他を止めない
+}
+}
+return result;
+}
+
 // ---------- 曲追加 ----------
 function addSongToNotion(n, a, s, typeParam) {
 const properties = {
@@ -347,6 +519,17 @@ multi_select: types.map(function (t) { return { name: t};})
 }
 }
 
+// コード譜リンクを自動で付ける。失敗しても曲追加は成功させる。
+let chordLinks = null;
+try {
+chordLinks = resolveChordLinks_(n, a || "不明");
+properties["U-FRET"] = { url: chordLinks.ufret.url };
+properties["Chordwiki"] = { url: chordLinks.chordwiki.url };
+properties["リンネのコードブック"] = { url: chordLinks.linne.url };
+} catch (e) {
+chordLinks = null;
+}
+
 UrlFetchApp.fetch("https://api.notion.com/v1/pages", {
 method: "post",
 headers: {
@@ -361,6 +544,7 @@ properties: properties
 });
 
 clearSongCache();
+return { status: "success", chordLinks: chordLinks };
 }
 
 // ---------- 最終歌唱日更新 ----------

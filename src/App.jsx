@@ -152,8 +152,10 @@ const normalizeSongKey = (str) => {
 };
 
 // コード譜リンク。保存済みリンク（Notionの ufret/chordwiki/linne）があれば
-// そちらを優先し、ないサービスは曲名・アーティストから検索リンクを動的生成する
-// （Notionには保存しない。検索結果にその曲がある保証はないため文言は「検索」）。
+// そちらを優先し、ないサービスは曲名・アーティストから検索リンクを動的生成する。
+// 曲追加時はGASが曲ページを探してNotionに保存する（見つからなければ検索リンクを
+// 保存する）ため、保存済みでも検索ページへのリンクの場合がある。その場合は
+// URLの形で見分けて文言を「検索」にする。
 // U-FRET: search.php?key=曲名+アーティスト / ChordWiki: wiki.cgi?c=find&t=曲名
 // （どちらも実在の検索結果ページで形式を確認済み）
 // リンネ: 検索URL形式は確認できなかったため、アーティストの曲一覧
@@ -164,19 +166,21 @@ const chordLinksFor = (song) => {
   const artist = (song?.artist || '').trim();
   if (!name) return [];
   const links = [];
-  if (song.ufret) {
+  if (song.ufret && !song.ufret.includes('search.php')) {
     links.push({ key: 'ufret', label: 'U-FRET を開く', url: song.ufret, cls: 'chord-link--primary' });
   } else {
     const key = encodeURIComponent(artist && artist !== '不明' ? `${name} ${artist}` : name).replace(/%20/g, '+');
-    links.push({ key: 'ufret', label: 'U-FRETでコード譜を検索', url: `https://www.ufret.jp/search.php?key=${key}`, cls: 'chord-link--primary' });
+    links.push({ key: 'ufret', label: 'U-FRETでコード譜を検索', url: song.ufret || `https://www.ufret.jp/search.php?key=${key}`, cls: 'chord-link--primary' });
   }
-  if (song.chordwiki) {
+  if (song.chordwiki && !song.chordwiki.includes('wiki.cgi')) {
     links.push({ key: 'chordwiki', label: 'ChordWiki を開く', url: song.chordwiki, cls: 'chord-link--blue' });
   } else {
-    links.push({ key: 'chordwiki', label: 'ChordWikiでコード譜を検索', url: `https://ja.chordwiki.org/wiki.cgi?c=find&t=${encodeURIComponent(name)}`, cls: 'chord-link--blue' });
+    links.push({ key: 'chordwiki', label: 'ChordWikiでコード譜を検索', url: song.chordwiki || `https://ja.chordwiki.org/wiki.cgi?c=find&t=${encodeURIComponent(name)}`, cls: 'chord-link--blue' });
   }
-  if (song.linne) {
+  if (song.linne && song.linne.includes('scode.php')) {
     links.push({ key: 'linne', label: 'リンネのコードブック', url: song.linne, cls: 'chord-link--orange' });
+  } else if (song.linne) {
+    links.push({ key: 'linne', label: 'リンネでアーティストの曲を探す', url: song.linne, cls: 'chord-link--orange' });
   } else if (artist && artist !== '不明' && artist !== 'ボカロ') {
     links.push({ key: 'linne', label: 'リンネでアーティストの曲を探す', url: `https://www.chord-rinne.jp/artist_song_list.php?art_id=${encodeURIComponent(artist)}`, cls: 'chord-link--orange' });
   } else {
@@ -1119,7 +1123,13 @@ export default function App() {
     if (!newSong.trim()) { showToast('曲名を入力してください', 'error'); return; }
     const res = await callGAS({ action: 'addSong', name: newSong, artist: newArtist, status: newStatus, type: newType.join(',') }, true);
     if (res?.status === 'success') {
-      showToast(`「${newSong}」を追加しました`, 'success');
+      const cl = res.chordLinks;
+      if (cl) {
+        const found = ['ufret', 'chordwiki', 'linne'].filter((k) => cl[k]?.found).length;
+        showToast(`「${newSong}」を追加しました。コード譜リンクも付けました（曲ページ ${found}/3、残りは検索リンク）`, 'success');
+      } else {
+        showToast(`「${newSong}」を追加しました`, 'success');
+      }
       setNewSong(''); setNewArtist(''); setNewStatus('フル'); setNewType([]);
       setSongSearchQuery(''); setSongSearchResults([]); setSongSearchState('idle');
       closeModal(null);
