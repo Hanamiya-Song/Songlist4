@@ -341,6 +341,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortType, setSortType]     = useState('artist');
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [obsSettingsOpen, setObsSettingsOpen] = useState(false); // OBS連携設定は初期は折りたたみ
   const [activeModal, setActiveModal] = useState(null); // 'login' | 'confirmReq' | 'confirmSing' | 'request' | 'msgDetail' | 'msg' | 'addSong' | 'random'
   const [selectedSong, setSelectedSong] = useState(null);
   const [selectedMessage, setSelectedMessage] = useState(null);
@@ -1531,7 +1532,7 @@ export default function App() {
                 <Icon.Bell />
               </button>
             )}
-            <button className="icon-btn" onClick={() => { setPopularExpanded(false); setIsMenuOpen(true); }} aria-label="メニュー">
+            <button className="icon-btn" onClick={() => { setPopularExpanded(false); setObsSettingsOpen(false); setIsMenuOpen(true); }} aria-label="メニュー">
               <Icon.Menu />
             </button>
           </div>
@@ -1812,7 +1813,16 @@ export default function App() {
           )}
           {isAdmin && (
             <div className="menu-section obs-settings">
-              <span className="menu-section__title">OBS連携・ツイキャス</span>
+              <button
+                type="button"
+                className="menu-section__toggle"
+                onClick={() => setObsSettingsOpen((v) => !v)}
+                aria-expanded={obsSettingsOpen}
+              >
+                <span className="menu-section__title">OBS連携・ツイキャス</span>
+                <span className="menu-section__arrow">{obsSettingsOpen ? '▲' : '▼'}</span>
+              </button>
+              {obsSettingsOpen && (<>
               <label className="obs-settings__label">スマホ配信モード
                 <select
                   className="text-input obs-settings__input"
@@ -1885,6 +1895,7 @@ export default function App() {
               <p className="obs-settings__note">
                 Chrome拡張の入れ方: ZIPを解凍し、Chromeで chrome://extensions を開き、デベロッパーモードをONにして「パッケージ化されていない拡張機能を読み込む」で解凍したフォルダを選んでください。
               </p>
+              </>)}
             </div>
           )}
           <a href="https://x.com/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
