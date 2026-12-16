@@ -12,9 +12,15 @@
 //   getPopularity で上位10曲を返す (CacheServiceは6時間で消えるため使わない)
 //   カウントはこの版を貼り替えた後のリクエストから始まる (過去分は0から)
 //
+// 2026-12-17 追加:
+// ・ツイキャスWebhook受け口 (doPost)。livestartでEXTERNAL_START_TIMEを設定し、
+//   liveendでクリアする。サイト側のcheckExternalStartポーリングで
+//   タイマー・ログが自動で始まり、終了で止まって書き込み確認が出る。
+//   スマホ配信でも効くため、配信開始と同時にGASを叩くショートカットは不要になる。
+//   設定手順は gas/WEBHOOK-SETUP.md を参照。
 //
 // 1. 今使っているGASエディタのコードをこの内容で全置き換えする
-// 2. 下の3行だけ、今のGASに書いてある値をコピーして入れる
+// 2. 下の設定行に、今のGASに書いてある値とツイキャスWebhook用の値を入れる
 // (このファイルにはトークン等を書いていないので、そのままでは動きません)
 // 3. デプロイ > 新しいデプロイ > ウェブアプリ として再デプロイする
 // (既存のデプロイを更新する場合は「デプロイを管理」から新バージョンで更新)
@@ -24,6 +30,14 @@
 const NOTION_TOKEN = "ここに今のNOTION_TOKENを入れる";
 const DATABASE_ID = "ここに今のDATABASE_IDを入れる";
 const ADMIN_PASS = "ここに今の管理パスワードを入れる";
+
+// ---------- ツイキャスWebhook（配信開始/終了の自動検知） ----------
+// 手順は gas/WEBHOOK-SETUP.md を参照。全部プレースホルダなので、
+// 自分の値を入れるまではWebhookは無効（トークン未設定なら全て無視する）。
+const TWITCASTING_WEBHOOK_TOKEN = "ここに自分で決めた長いランダム文字列を入れる";
+const TWITCASTING_CLIENT_ID = "ここにツイキャスアプリのClientIDを入れる";
+const TWITCASTING_CLIENT_SECRET = "ここにツイキャスアプリのClientSecretを入れる";
+const TWITCASTING_USER_ID = "ここに自分のツイキャスscreen_idまたはユーザIDを入れる";
 
 // ---------- 分割キャッシュ ----------
 // 1キーあたりの上限に引っかからないよう、JSON文字列を分割して保存する
@@ -368,4 +382,86 @@ date: { start: new Date().toLocaleDateString("sv-SE")}
 });
 
 clearSongCache();
+}
+
+// ---------- ツイキャスWebhook ----------
+// 公式ドキュメント (https://apiv2-doc.twitcasting.tv/) の Incoming WebHook:
+// application/json で POST され、body は {event, signature, movie, broadcaster}。
+// event は livestart / liveend 等。signature は「正規のリクエストであることを
+// 証明するキー」とだけ書かれていて検証方法がドキュメントにないため、
+// 代わりに WebHook URL のクエリ (?token=...) の秘密トークンで照合する。
+// トークンが未設定（プレースホルダのまま）なら全リクエストを無視する。
+function doPost(e) {
+  var out = function (obj) {
+    return ContentService.createTextOutput(JSON.stringify(obj))
+      .setMimeType(ContentService.MimeType.JSON);
+  };
+  try {
+    var token = TWITCASTING_WEBHOOK_TOKEN;
+    if (!token || token.indexOf("ここに") === 0) return out({ status: "ignored", reason: "token not set" });
+    if (!e || !e.parameter || e.parameter.token !== token) return out({ status: "ignored", reason: "bad token" });
+
+    var body = JSON.parse((e.postData && e.postData.contents) || "{}");
+    var event = body.event;
+
+    // 自分のアカウントのイベントだけ受ける（screen_id / id どちらでも可）
+    var expected = TWITCASTING_USER_ID;
+    if (expected && expected.indexOf("ここに") !== 0 && body.broadcaster) {
+      var bid = String(body.broadcaster.id || "");
+      var bscreen = String(body.broadcaster.screen_id || "");
+      if (expected !== bid && expected !== bscreen) return out({ status: "ignored", reason: "other user" });
+    }
+
+    var props = PropertiesService.getScriptProperties();
+    if (event === "livestart") {
+      // 既に開始済み（サイトのSTART等）なら開始時刻とログを上書きしない
+      if (!props.getProperty("EXTERNAL_START_TIME")) {
+        var created = body.movie && body.movie.created ? Number(body.movie.created) * 1000 : 0;
+        var startMs = created > 0 ? created : new Date().getTime();
+        props.setProperty("EXTERNAL_START_TIME", String(startMs));
+        props.deleteProperty("STREAM_LOG"); // 前回ログを持ち越さない
+      }
+      return out({ status: "success", event: event });
+    }
+    if (event === "liveend") {
+      props.deleteProperty("EXTERNAL_START_TIME");
+      // STREAM_LOG は消さない（サイト側で保存・書き込みに使う）
+      return out({ status: "success", event: event });
+    }
+    return out({ status: "ignored", reason: "unknown event" });
+  } catch (err) {
+    return out({ status: "error", message: err.toString() });
+  }
+}
+
+// ツイキャスへWebhookを登録する（GASエディタで1回だけ手動実行する）。
+// 前提: ツイキャスのアプリケーション登録で WebHook URL に
+//   <このGASのexec URL>?token=<TWITCASTING_WEBHOOK_TOKEN>
+// を登録済みであること。登録APIは POST /webhooks（Basic認証、user_idとevents）。
+function registerTwitcastingWebhook() {
+  var auth = "Basic " + Utilities.base64Encode(TWITCASTING_CLIENT_ID + ":" + TWITCASTING_CLIENT_SECRET);
+  var headers = { "X-Api-Version": "2.0", "Authorization": auth };
+
+  // screen_id の場合は数値のユーザIDに解決する (GET /users/:user_id)
+  var userId = TWITCASTING_USER_ID;
+  if (!/^\d+$/.test(userId)) {
+    var userRes = UrlFetchApp.fetch(
+      "https://apiv2.twitcasting.tv/users/" + encodeURIComponent(userId),
+      { method: "get", headers: headers, muteHttpExceptions: true }
+    );
+    Logger.log("Get User Info: " + userRes.getResponseCode() + " " + userRes.getContentText());
+    var userJson = JSON.parse(userRes.getContentText());
+    if (!userJson.user || !userJson.user.id) throw new Error("ユーザIDを取得できませんでした。TWITCASTING_USER_IDを確認してください");
+    userId = String(userJson.user.id);
+  }
+
+  var res = UrlFetchApp.fetch("https://apiv2.twitcasting.tv/webhooks", {
+    method: "post",
+    headers: headers,
+    contentType: "application/json",
+    payload: JSON.stringify({ user_id: userId, events: ["livestart", "liveend"] }),
+    muteHttpExceptions: true
+  });
+  Logger.log("Register WebHook: " + res.getResponseCode() + " " + res.getContentText());
+  return res.getContentText();
 }

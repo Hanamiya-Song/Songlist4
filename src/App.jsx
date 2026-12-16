@@ -83,6 +83,108 @@ const loadObsSettings = () => {
   }
 };
 
+// スマホ配信モード: スマホ配信時はOBS経由しないため、OBS連携を行わず
+// STOP後にログをコピーしてツイキャスを開く（概要欄に貼るだけ）流れにする。
+// 判定は自動（ユーザーエージェント等）が既定で、設定から手動でも切り替えられる。
+const detectMobileDevice = () => {
+  try {
+    if (navigator.userAgentData && typeof navigator.userAgentData.mobile === 'boolean') {
+      return navigator.userAgentData.mobile;
+    }
+    return /Android|iPhone|iPod|Windows Phone|webOS|BlackBerry|Opera Mini|IEMobile/i.test(navigator.userAgent || '');
+  } catch {
+    return false;
+  }
+};
+
+const loadDeviceMode = () => {
+  try {
+    const v = localStorage.getItem('deviceMode');
+    return v === 'mobile' || v === 'pc' ? v : 'auto';
+  } catch {
+    return 'auto';
+  }
+};
+
+// クリップボードへコピー。navigator.clipboard が使えない/失敗した場合は
+// 従来方式（textarea + execCommand）にフォールバックする。成功したら true。
+const copyTextToClipboard = async (text) => {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+    throw new Error('clipboard unavailable');
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.left = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return !!ok;
+    } catch {
+      return false;
+    }
+  }
+};
+
+
+// ─── 曲追加の検索連携 / コード譜検索リンク ───────────────────────────────────
+// 追加済み判定のための正規化: NFKC・小文字化・feat.以降と括弧注記の除去・
+// 空白と記号の除去。表記揺れ（全角半角、記号の有無）で重複を見逃さないため。
+const normalizeSongKey = (str) => {
+  if (!str) return '';
+  let t = String(str).normalize('NFKC').toLowerCase();
+  t = t.replace(/\s*(feat\.?|ft\.?|featuring)\b.*$/i, '');
+  t = t.replace(/[（(【\[][^）)】\]]*[）)】\]]/g, '');
+  t = t.replace(/[\s　・･.,、。!！?？:：;；'"’‘“”\-‐‑‒–—―_~〜/／\\|｜&＆+＋*＊#＃@＠]/g, '');
+  return t;
+};
+
+// コード譜リンク。保存済みリンク（Notionの ufret/chordwiki/linne）があれば
+// そちらを優先し、ないサービスは曲名・アーティストから検索リンクを動的生成する
+// （Notionには保存しない。検索結果にその曲がある保証はないため文言は「検索」）。
+// U-FRET: search.php?key=曲名+アーティスト / ChordWiki: wiki.cgi?c=find&t=曲名
+// （どちらも実在の検索結果ページで形式を確認済み）
+// リンネ: 検索URL形式は確認できなかったため、アーティストの曲一覧
+// （artist_song_list.php?art_id=アーティスト、実在ページで確認済み）へ飛ばす。
+// アーティストが特定できない場合はトップページ。
+const chordLinksFor = (song) => {
+  const name = (song?.name || '').trim();
+  const artist = (song?.artist || '').trim();
+  if (!name) return [];
+  const links = [];
+  if (song.ufret) {
+    links.push({ key: 'ufret', label: 'U-FRET を開く', url: song.ufret, cls: 'chord-link--primary' });
+  } else {
+    const key = encodeURIComponent(artist && artist !== '不明' ? `${name} ${artist}` : name).replace(/%20/g, '+');
+    links.push({ key: 'ufret', label: 'U-FRETでコード譜を検索', url: `https://www.ufret.jp/search.php?key=${key}`, cls: 'chord-link--primary' });
+  }
+  if (song.chordwiki) {
+    links.push({ key: 'chordwiki', label: 'ChordWiki を開く', url: song.chordwiki, cls: 'chord-link--blue' });
+  } else {
+    links.push({ key: 'chordwiki', label: 'ChordWikiでコード譜を検索', url: `https://ja.chordwiki.org/wiki.cgi?c=find&t=${encodeURIComponent(name)}`, cls: 'chord-link--blue' });
+  }
+  if (song.linne) {
+    links.push({ key: 'linne', label: 'リンネのコードブック', url: song.linne, cls: 'chord-link--orange' });
+  } else if (artist && artist !== '不明' && artist !== 'ボカロ') {
+    links.push({ key: 'linne', label: 'リンネでアーティストの曲を探す', url: `https://www.chord-rinne.jp/artist_song_list.php?art_id=${encodeURIComponent(artist)}`, cls: 'chord-link--orange' });
+  } else {
+    links.push({ key: 'linne', label: 'リンネのコードブックを開く', url: 'https://www.chord-rinne.jp/', cls: 'chord-link--orange' });
+  }
+  return links;
+};
+
 // ─── ICONS (inline SVG) ──────────────────────────────────────────────────────
 const Icon = {
   Music:   () => <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>,
@@ -168,6 +270,22 @@ function SongCard({ song, onClick, badge, dim }) {
   );
 }
 
+
+function ChordLinks({ song }) {
+  const links = chordLinksFor(song);
+  if (!links.length) return null;
+  return (
+    <div className="chord-links">
+      <p className="chord-links__label"><Icon.Link /> コード譜</p>
+      {links.map((l) => (
+        <a key={l.key} href={l.url} target="_blank" rel="noopener noreferrer" className={`chord-link ${l.cls}`}>
+          {l.label}
+        </a>
+      ))}
+    </div>
+  );
+}
+
 // ─── MAIN APP ────────────────────────────────────────────────────────────────
 export default function App() {
   // ── state ──────────────────────────────────────────────────────────────────
@@ -180,6 +298,11 @@ export default function App() {
   const [newArtist, setNewArtist]   = useState('');
   const [newStatus, setNewStatus]   = useState('フル');
   const [newType, setNewType]       = useState([]);
+  // 曲追加の検索連携（iTunes Search API）
+  const [songSearchQuery, setSongSearchQuery]     = useState('');
+  const [songSearchResults, setSongSearchResults] = useState([]);
+  const [songSearchState, setSongSearchState]     = useState('idle'); // idle|loading|done|error
+  const songSearchSeqRef = useRef(0);
 
   const [setlist, setSetlist]       = useState(() => { try { return JSON.parse(localStorage.getItem('planned_setlist') || '[]'); } catch { return []; } });
   const [currentView, setCurrentView] = useState('music');
@@ -201,6 +324,46 @@ export default function App() {
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
   const [sessionStats, setSessionStats] = useState({ count: 0, start: null }); // sung this session
 
+
+  // 曲追加の検索連携: 入力停止から約500msでiTunes Search APIをJSONPで呼ぶ。
+  // 約20回/分の制限に配慮し、2文字未満では呼ばない。
+  useEffect(() => {
+    if (activeModal !== 'addSong') return undefined;
+    const q = songSearchQuery.trim();
+    if (q.length < 2) {
+      setSongSearchResults([]);
+      setSongSearchState('idle');
+      return undefined;
+    }
+    const seq = ++songSearchSeqRef.current;
+    const timer = setTimeout(async () => {
+      setSongSearchState('loading');
+      try {
+        const params = new URLSearchParams({
+          term: q, country: 'JP', lang: 'ja_jp', media: 'music', entity: 'song', limit: '15',
+        });
+        const data = await fetchJSONP(`https://itunes.apple.com/search?${params}`, 10000);
+        if (songSearchSeqRef.current !== seq) return; // 古い検索結果は捨てる
+        const rows = Array.isArray(data?.results) ? data.results : [];
+        // 同一曲名＋同一アーティストの複数版（シングル/アルバム等）は1行に集約
+        const byKey = new Map();
+        rows.forEach((r) => {
+          if (!r.trackName || !r.artistName) return;
+          const key = `${normalizeSongKey(r.trackName)}|${normalizeSongKey(r.artistName)}`;
+          if (byKey.has(key)) byKey.get(key).versions += 1;
+          else byKey.set(key, { ...r, versions: 1 });
+        });
+        setSongSearchResults([...byKey.values()]);
+        setSongSearchState('done');
+      } catch {
+        if (songSearchSeqRef.current !== seq) return;
+        setSongSearchResults([]);
+        setSongSearchState('error');
+      }
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [songSearchQuery, activeModal]);
+
   // timer
   const [isRunning, setIsRunning]   = useState(false);
   const [startTime, setStartTime]   = useState(null);
@@ -214,6 +377,11 @@ export default function App() {
   const [obsStreaming, setObsStreaming] = useState(null);
   const [pendingTwitcastUrl, setPendingTwitcastUrl] = useState('');
   const [askTwitcastLog, setAskTwitcastLog] = useState(null); // STOP後に確認ダイアログへ渡すログ
+  const [deviceMode, setDeviceMode] = useState(loadDeviceMode); // auto|mobile|pc
+  const isMobileMode = deviceMode === 'mobile' || (deviceMode === 'auto' && detectMobileDevice());
+  const [logCopyFailed, setLogCopyFailed] = useState(false); // コピー失敗時に手動コピーボタンを目立たせる
+  const isMobileModeRef = useRef(isMobileMode);
+  isMobileModeRef.current = isMobileMode;
   const obsSettingsRef   = useRef(obsSettings);
   const isAdminRef       = useRef(isAdmin);
   const logTextRef       = useRef(logText);
@@ -280,6 +448,25 @@ export default function App() {
     });
   }, []);
 
+  const updateDeviceMode = useCallback((mode) => {
+    setDeviceMode(mode);
+    try { localStorage.setItem('deviceMode', mode); } catch { /* ignore */ }
+  }, []);
+
+  // 「ログをコピー」ボタン用。成功/失敗をトーストで知らせる。
+  const copyLogManually = useCallback(async () => {
+    const text = logTextRef.current || '';
+    if (!text.trim()) { showToast('コピーするログがありません', 'error'); return; }
+    const ok = await copyTextToClipboard(text);
+    if (ok) {
+      setLogCopyFailed(false);
+      showToast('ログをコピーしました。ツイキャスの概要欄に貼ってください', 'success');
+    } else {
+      setLogCopyFailed(true);
+      showToast('コピーできませんでした。ログ欄を長押ししてコピーしてください', 'error');
+    }
+  }, [showToast]);
+
   const saveLogToGas = useCallback(async (text) => {
     // GAS側 saveLog は STREAM_LOG にそのまま保存し、getLog 側で decodeURIComponent する
     const res = await callGAS({ action: 'saveLog', log: encodeURIComponent(text || '') }, false, true);
@@ -306,6 +493,7 @@ export default function App() {
     setSessionStats({ count: 0, start: effectiveStart });
     setPendingTwitcastUrl('');
     setAskTwitcastLog(null);
+    setLogCopyFailed(false);
     // OBS配信の途中から合流した場合は既存ログを消さない
     if (obsDurationMs < 60000) {
       setLogText('');
@@ -325,9 +513,8 @@ export default function App() {
   const stopSiteStream = useCallback(async () => {
     const finalLog = logTextRef.current || '';
     let copied = false;
-    if (finalLog) {
-      try { await navigator.clipboard.writeText(finalLog); copied = true; } catch { /* 失敗しても続行 */ }
-    }
+    if (finalLog) copied = await copyTextToClipboard(finalLog);
+    setLogCopyFailed(!!finalLog && !copied);
     const saved = await saveLogToGas(finalLog);
     await callGAS({ action: 'clearExternalStart' });
     setIsRunning(false);
@@ -353,11 +540,30 @@ export default function App() {
     const finalLog = askTwitcastLog || logTextRef.current || '';
     setAskTwitcastLog(null);
     if (!finalLog.trim()) return;
+    if (isMobileModeRef.current) {
+      // スマホ: 拡張が動かないため、ログをコピーしてツイキャスを開き、
+      // 概要欄に貼ってもらう。コピー開始とタブを開く処理はどちらも
+      // クリック処理の中で行う（iOS Safari等のブロック対策）。
+      const copyPromise = copyTextToClipboard(finalLog);
+      const w = window.open('https://twitcasting.tv/', '_blank');
+      if (!w) setPendingTwitcastUrl('https://twitcasting.tv/');
+      else setPendingTwitcastUrl('');
+      copyPromise.then((ok) => {
+        if (ok) {
+          setLogCopyFailed(false);
+          showToast('ログをコピーしました。ツイキャスの概要欄に貼ってください', 'success');
+        } else {
+          setLogCopyFailed(true);
+          showToast('コピーできませんでした。戻って「ログをコピー」ボタンでコピーしてください', 'error');
+        }
+      });
+      return;
+    }
     const url = buildTwitcastUrl(finalLog);
     const w = window.open(url, '_blank');
     if (!w) setPendingTwitcastUrl(url);
     else setPendingTwitcastUrl('');
-  }, [askTwitcastLog, buildTwitcastUrl]);
+  }, [askTwitcastLog, buildTwitcastUrl, showToast]);
 
   const obsRequest = useCallback((requestType, requestData) => new Promise((resolve, reject) => {
     const ws = obsWsRef.current;
@@ -373,6 +579,7 @@ export default function App() {
 
   // OBS側で配信が始まった/終わったときにサイトを追随させる
   const handleObsStreamState = useCallback(async (outputActive, outputState) => {
+    if (isMobileModeRef.current) return; // スマホ配信モードではOBSに追随しない
     setObsStreaming(!!outputActive);
     if (outputActive) {
       if (isRunningRef.current || isMutatingRef.current) return;
@@ -469,7 +676,7 @@ export default function App() {
         setObsStreaming(null);
         fail(new Error(authFailed ? 'OBSパスワードが違います' : 'OBSに接続できません'));
         // 意図的な切断・認証失敗・無効・ログアウト時は自動再接続しない
-        if (!obsIntentionalCloseRef.current && !authFailed && obsSettingsRef.current.enabled && isAdminRef.current) {
+        if (!obsIntentionalCloseRef.current && !authFailed && obsSettingsRef.current.enabled && isAdminRef.current && !isMobileModeRef.current) {
           obsReconnectRef.current = setTimeout(() => {
             obsConnectPromiseRef.current = null;
             connectObs().catch(() => {});
@@ -515,30 +722,56 @@ export default function App() {
   const syncWithServer = useCallback(async () => {
     if (isMutatingRef.current) return;
     const res = await callGAS({ action: 'checkExternalStart' });
+    if (!res) return; // 通信失敗時は状態を変えない（誤って終了扱いにしない）
     const serverStart = res?.startTime ? parseInt(res.startTime, 10) : null;
 
-    // サーバ側が停止状態なら端末側も停止（ログは消さない）
+    // 外部（ツイキャスWebhook／ショートカット／別端末）で配信が終わった場合。
+    // 配信者画面では通常のSTOPと同じ流れにする: ログ確保→コピー→saveLog→
+    // タイマー停止→書き込み確認（スマホではコピーしてツイキャスを開く確認）。
+    // ログは消えない。スマホ配信モードでもこの追随は行う（OBS追随とは別）。
     if (!serverStart) {
       if (isRunningRef.current || startTimeRef.current) {
-        isRunningRef.current = false;
-        startTimeRef.current = null;
-        streamStartOffsetRef.current = 0;
-        setIsRunning(false);
-        setStartTime(null);
-        setTimerDisplay('00:00');
+        if (isAdminRef.current && isRunningRef.current) {
+          isMutatingRef.current = true;
+          try { await stopSiteStream(); }
+          finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
+        } else {
+          isRunningRef.current = false;
+          startTimeRef.current = null;
+          streamStartOffsetRef.current = 0;
+          setIsRunning(false);
+          setStartTime(null);
+          setTimerDisplay('00:00');
+        }
       }
       return;
     }
-    
-    // サーバ側が開始状態なら同期（OBS経過時間に合わせた差分を維持）
+
+    // 外部で配信が始まった場合（Webhook検知など）。配信者画面では
+    // タイマーとログを自動で始める。開始直後（2分以内）の検知なら
+    // 前回のログをリセットし、途中から開いた場合は既存ログを消さない。
+    const wasRunning = isRunningRef.current;
     const effectiveStart = serverStart + streamStartOffsetRef.current;
     if (startTimeRef.current !== effectiveStart) {
       startTimeRef.current = effectiveStart;
       setStartTime(effectiveStart);
     }
-    if (!isRunningRef.current) {
+    if (!wasRunning) {
       isRunningRef.current = true;
       setIsRunning(true);
+      if (isAdminRef.current) {
+        setPendingTwitcastUrl('');
+        setAskTwitcastLog(null);
+        setLogCopyFailed(false);
+        setSessionStats({ count: 0, start: effectiveStart });
+        if (Date.now() - serverStart < 120000) {
+          setLogText('');
+          logTextRef.current = '';
+          localStorage.removeItem('setlist_backup');
+          saveLogToGas('');
+        }
+        showToast('配信開始を検知しました。タイマーとログを開始します', 'success');
+      }
     }
 
     // 配信中かつサーバーにログがある時だけ同期（空文字で上書きしない）
@@ -553,7 +786,7 @@ export default function App() {
         }
       } catch { /* ignore */ }
     }
-  }, [callGAS]);
+  }, [callGAS, saveLogToGas, showToast, stopSiteStream]);
 
   const checkRequests = useCallback(async () => {
     const reqs = await callGAS({ action: 'getRequests' });
@@ -622,16 +855,16 @@ export default function App() {
   return () => clearInterval(reqI);
 }, [isAdmin, checkRequests]);
 
-  // OBS連携: 配信者ログイン中かつ有効なときだけ接続する
+  // OBS連携: 配信者ログイン中かつ有効なときだけ接続する（スマホ配信モードでは接続しない）
   useEffect(() => {
-    if (isAdmin && obsSettings.enabled) {
+    if (isAdmin && obsSettings.enabled && !isMobileMode) {
       connectObs().catch(() => {});
       return () => disconnectObs();
     }
     disconnectObs();
     return undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, obsSettings.enabled]);
+  }, [isAdmin, obsSettings.enabled, isMobileMode]);
 
   // 「リクエスト中」表示と人気ランキングはログイン不要・全員向けにポーリング
   useEffect(() => {
@@ -775,16 +1008,18 @@ export default function App() {
   const toggleStream = async () => {
     if (isMutatingRef.current) return; // 二重動作防止
     const settings = obsSettingsRef.current;
+    // スマホ配信モードではOBS連携を行わず、タイマー・ログだけを動かす
+    const useObs = settings.enabled && !isMobileMode;
 
     if (!isRunning) {
       // ── START ──
-      if (settings.enabled && obsStatus !== 'connected') {
+      if (useObs && obsStatus !== 'connected') {
         if (!window.confirm('OBSに接続できていません。サイトだけ開始しますか？')) return;
       }
       isMutatingRef.current = true;
       try {
         let obsDurationMs = 0;
-        if (settings.enabled && obsStatus === 'connected') {
+        if (useObs && obsStatus === 'connected') {
           const st = await obsRequest('GetStreamStatus').catch(() => null);
           if (st?.outputActive) {
             obsDurationMs = st.outputDuration || 0;
@@ -808,7 +1043,7 @@ export default function App() {
     if (!window.confirm('配信を終了しますか？')) return;
     isMutatingRef.current = true;
     try {
-      if (settings.enabled && obsStatus === 'connected') {
+      if (useObs && obsStatus === 'connected') {
         const st = await obsRequest('GetStreamStatus').catch(() => null);
         if (st?.outputActive) {
           await obsRequest('StopStream').catch((e) => {
@@ -886,6 +1121,7 @@ export default function App() {
     if (res?.status === 'success') {
       showToast(`「${newSong}」を追加しました`, 'success');
       setNewSong(''); setNewArtist(''); setNewStatus('フル'); setNewType([]);
+      setSongSearchQuery(''); setSongSearchResults([]); setSongSearchState('idle');
       closeModal(null);
       fetchData(true);
     } else {
@@ -1120,7 +1356,9 @@ export default function App() {
             >
               {isRunning ? <><Icon.Stop /> 配信終了 (STOP)</> : <><Icon.Play /> 配信開始 (START)</>}
             </button>
-            {obsSettings.enabled && (
+            {isMobileMode ? (
+              <div className="obs-status-line">スマホ配信モード（OBS連携なし）</div>
+            ) : obsSettings.enabled && (
               <div className="obs-status-line">
                 OBS: {obsStatus === 'connected'
                   ? `接続済み${obsStreaming ? '・配信中' : '・停止中'}`
@@ -1129,12 +1367,20 @@ export default function App() {
                   : '未接続'}
               </div>
             )}
+            {logText.trim() && (
+              <button
+                className={`admin-stream-btn admin-stream-btn--copy ${logCopyFailed ? 'admin-stream-btn--copy-alert' : ''}`}
+                onClick={copyLogManually}
+              >
+                <Icon.Copy /> ログをコピー
+              </button>
+            )}
             {pendingTwitcastUrl && (
               <button
                 className="admin-stream-btn admin-stream-btn--twitcast"
                 onClick={() => { window.open(pendingTwitcastUrl, '_blank'); setPendingTwitcastUrl(''); }}
               >
-                ツイキャスを開いて最新の録画にログを書き込む
+                {isMobileMode ? (logCopyFailed ? 'ツイキャスを開く' : 'ツイキャスを開く（ログはコピー済み）') : 'ツイキャスを開いて最新の録画にログを書き込む'}
               </button>
             )}
           </div>
@@ -1296,7 +1542,7 @@ export default function App() {
               <div className="panel__header">
                 <span className="panel__title">配信ログ</span>
                 <div className="panel__actions">
-                  <button className="icon-btn" title="コピー" onClick={() => { navigator.clipboard.writeText(logText); showToast('コピーしました', 'success'); }}><Icon.Copy /></button>
+                  <button className="icon-btn" title="コピー" onClick={copyLogManually}><Icon.Copy /></button>
                   <button className="icon-btn" title="画像保存" onClick={downloadSetlistImage}><Icon.Img /></button>
                   <button className="icon-btn" title="ランダム20選" onClick={() => setRandom20(fyShuffle(songs).slice(0, 20))}><Icon.Shuffle /></button>
                 </div>
@@ -1307,6 +1553,13 @@ export default function App() {
                 readOnly
                 placeholder="START を押すとここにログが溜まります"
               />
+              <button
+                className={`admin-stream-btn admin-stream-btn--copy ${logCopyFailed ? 'admin-stream-btn--copy-alert' : ''}`}
+                onClick={copyLogManually}
+                disabled={!logText.trim()}
+              >
+                <Icon.Copy /> ログをコピー
+              </button>
             </div>
 
             {/* Sync */}
@@ -1381,6 +1634,22 @@ export default function App() {
           {isAdmin && (
             <div className="menu-section obs-settings">
               <span className="menu-section__title">OBS連携・ツイキャス</span>
+              <label className="obs-settings__label">スマホ配信モード
+                <select
+                  className="text-input obs-settings__input"
+                  value={deviceMode}
+                  onChange={(e) => updateDeviceMode(e.target.value)}
+                >
+                  <option value="auto">自動判定（スマホならスマホモード）</option>
+                  <option value="mobile">スマホ</option>
+                  <option value="pc">PC</option>
+                </select>
+              </label>
+              <p className="obs-settings__note">
+                {isMobileMode
+                  ? 'スマホ配信モードです。OBS連携はせず、STOP後にログをコピーしてツイキャスを開くので、概要欄に貼ってください。'
+                  : 'PCモードです。OBS連携と、STOP後のChrome拡張による自動書き込みが使えます。'}
+              </p>
               <label className="obs-settings__row obs-settings__row--check">
                 <input
                   type="checkbox"
@@ -1390,7 +1659,8 @@ export default function App() {
                 <span>OBS連携を有効にする（ワンボタンで配信とログを連動）</span>
               </label>
               <div className="obs-settings__status">
-                状態: {!obsSettings.enabled ? '無効'
+                状態: {isMobileMode ? 'スマホ配信モード（OBS連携なし）'
+                  : !obsSettings.enabled ? '無効'
                   : obsStatus === 'connected' ? `接続済み${obsStreaming ? '・配信中' : '・停止中'}`
                   : obsStatus === 'connecting' ? '接続中…'
                   : obsStatus === 'auth-error' ? 'パスワードが違います'
@@ -1411,6 +1681,7 @@ export default function App() {
               <button
                 className="popular-more-btn"
                 onClick={async () => {
+                  if (isMobileMode) { showToast('スマホ配信モードではOBS連携しません', 'info'); return; }
                   if (!obsSettings.enabled) updateObsSettings({ enabled: true });
                   disconnectObs();
                   // 設定反映後に接続し直す
@@ -1428,7 +1699,9 @@ export default function App() {
                 OBSの「表示 → ドック → カスタムブラウザドック」にこのサイトのURLを追加すると、OBSの中から操作できます。
               </p>
               <p className="obs-settings__note">
-                ツイキャスのURLを貼る必要はありません。配信終了（STOP）後に「最新の録画にログを書き込みますか？」と聞くので、「はい」を押すとChrome拡張が自動で最新の録画の概要欄にログを書き込みます。
+                {isMobileMode
+                  ? 'スマホではChrome拡張が動かないため自動書き込みはできません。配信終了（STOP）後に「ログをコピーしてツイキャスを開きますか？」と聞くので、「はい」を押して、開いた先で最新の録画の概要欄に貼ってください。'
+                  : 'ツイキャスのURLを貼る必要はありません。配信終了（STOP）後に「最新の録画にログを書き込みますか？」と聞くので、「はい」を押すとChrome拡張が自動で最新の録画の概要欄にログを書き込みます。'}
               </p>
               <p className="obs-settings__note">
                 Chrome拡張の入れ方: ZIPを解凍し、Chromeで chrome://extensions を開き、デベロッパーモードをONにして「パッケージ化されていない拡張機能を読み込む」で解凍したフォルダを選んでください。
@@ -1496,12 +1769,21 @@ export default function App() {
           MODALS
       ══════════════════════════════════════════════════════════════════════ */}
 
-      {/* STOP後: ツイキャス最新録画への書き込み確認 */}
-      <Modal show={askTwitcastLog !== null} onClose={() => setAskTwitcastLog(null)} title="ツイキャスに書き込む" size="sm">
-        <p className="confirm-lead">ツイキャスの最新の録画にログを書き込みますか？</p>
+      {/* STOP後: ツイキャスへの書き込み確認（スマホはコピーして開く） */}
+      <Modal show={askTwitcastLog !== null} onClose={() => setAskTwitcastLog(null)} title={isMobileMode ? 'ツイキャスを開く' : 'ツイキャスに書き込む'} size="sm">
+        <p className="confirm-lead">
+          {isMobileMode
+            ? 'ログをコピーしてツイキャスを開きますか？'
+            : 'ツイキャスの最新の録画にログを書き込みますか？'}
+        </p>
+        {isMobileMode && (
+          <p className="obs-settings__note" style={{ padding: '0 0 12px', textAlign: 'center' }}>
+            開いた先で、最新の録画の概要欄に貼ってください。
+          </p>
+        )}
         <div className="btn-row">
           <button className="action-btn action-btn--primary" onClick={confirmTwitcastWrite}>
-            はい、書き込む
+            {isMobileMode ? 'はい、コピーして開く' : 'はい、書き込む'}
           </button>
           <button className="action-btn" onClick={() => setAskTwitcastLog(null)}>
             いいえ
@@ -1565,27 +1847,7 @@ export default function App() {
               <p className="confirm-song__artist">{selectedSong.artist}</p>
             </div>
 
-            {/* Chord links */}
-            {(selectedSong.ufret || selectedSong.chordwiki || selectedSong.linne) && (
-              <div className="chord-links">
-                <p className="chord-links__label"><Icon.Link /> コード譜</p>
-                {selectedSong.ufret && (
-                  <a href={selectedSong.ufret} target="_blank" rel="noopener noreferrer" className="chord-link chord-link--primary">
-                    U-FRET を開く
-                  </a>
-                )}
-                {selectedSong.chordwiki && (
-                  <a href={selectedSong.chordwiki} target="_blank" rel="noopener noreferrer" className="chord-link chord-link--blue">
-                    Chordwiki を開く
-                  </a>
-                )}
-                {selectedSong.linne && (
-                  <a href={selectedSong.linne} target="_blank" rel="noopener noreferrer" className="chord-link chord-link--orange">
-                    リンネのコードブック
-                  </a>
-                )}
-              </div>
-            )}
+            <ChordLinks song={selectedSong} />
 
             <div className="btn-row btn-row--3">
               <button className="action-btn action-btn--ghost" onClick={() => closeModal(null)}>やめる</button>
@@ -1658,6 +1920,65 @@ export default function App() {
       {/* Add song (admin) */}
       <Modal show={activeModal === 'addSong'} onClose={() => closeModal(null)} title="新曲をNotionへ追加" size="md">
         <div className="form-group">
+          <label className="form-label">曲を検索して追加（iTunes）</label>
+          <input
+            className="text-input"
+            type="text"
+            placeholder="曲名やアーティストで検索"
+            value={songSearchQuery}
+            onChange={(e) => setSongSearchQuery(e.target.value)}
+          />
+          {songSearchState === 'loading' && <p className="song-search-note">検索中…</p>}
+          {songSearchState === 'error' && (
+            <p className="song-search-note">検索に失敗しました。下の欄に手入力してください。</p>
+          )}
+          {songSearchState === 'done' && songSearchResults.length === 0 && (
+            <p className="song-search-note">見つかりませんでした。下の欄に手入力してください。</p>
+          )}
+          {songSearchResults.length > 0 && (
+            <div className="song-search-results">
+              {songSearchResults.map((r) => {
+                const nameKey = normalizeSongKey(r.trackName);
+                const artistKey = normalizeSongKey(r.artistName);
+                const exact = songs.some((x) => normalizeSongKey(x.name) === nameKey && normalizeSongKey(x.artist) === artistKey);
+                const similar = !exact && songs.some((x) => normalizeSongKey(x.name) === nameKey);
+                const year = r.releaseDate ? String(r.releaseDate).slice(0, 4) : '';
+                return (
+                  <div key={r.trackId || `${r.trackName}-${r.artistName}`} className={`song-search-row ${exact ? 'song-search-row--added' : ''}`}>
+                    <button
+                      type="button"
+                      className="song-search-main"
+                      disabled={exact}
+                      onClick={() => { setNewSong(r.trackName); setNewArtist(r.artistName); }}
+                    >
+                      {r.artworkUrl100
+                        ? <img className="song-search-art" src={r.artworkUrl100} alt="" loading="lazy" />
+                        : <span className="song-search-art song-search-art--empty" />}
+                      <span className="song-search-info">
+                        <span className="song-search-name">{r.trackName}</span>
+                        <span className="song-search-meta">
+                          {r.artistName}
+                          {r.collectionName ? ` ・ ${r.collectionName}` : ''}
+                          {year ? ` ・ ${year}` : ''}
+                          {r.versions > 1 ? ` ・ 他${r.versions - 1}版` : ''}
+                        </span>
+                      </span>
+                      {exact && <span className="song-search-badge song-search-badge--added">追加済み</span>}
+                      {similar && <span className="song-search-badge song-search-badge--similar">似た曲あり</span>}
+                    </button>
+                    {r.trackViewUrl && (
+                      <a className="song-search-store" href={r.trackViewUrl} target="_blank" rel="noopener noreferrer">
+                        Apple Music
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          <p className="song-search-note">候補をタップすると下の曲名・アーティストに入ります。見つからない曲は手入力してください。</p>
+        </div>
+        <div className="form-group">
           <label className="form-label">曲名</label>
           <input className="text-input" type="text" placeholder="曲名を入力" value={newSong} onChange={(e) => setNewSong(e.target.value)} />
         </div>
@@ -1690,6 +2011,7 @@ export default function App() {
             ))}
           </div>
         </div>
+        {newSong.trim() && <ChordLinks song={{ name: newSong, artist: newArtist }} />}
         <button className="action-btn action-btn--primary" onClick={handleAddSong}>
           <Icon.Plus /> Notionに追加
         </button>
