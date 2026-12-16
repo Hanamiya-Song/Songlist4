@@ -25,6 +25,11 @@
 // ・曲追加の検索（iTunes Search API）を中継する searchSongs を追加。
 //   スマホのブラウザではJSONP(scriptタグ)が弾かれて検索が失敗することがあるため、
 //   フロントは fetch → JSONP → このGAS中継 の順にフォールバックする。
+// ・配信ログの端末間同期。GAS側を正本とし、セッションID（配信開始時刻）・
+//   revision・更新時刻を持つ。曲記録は appendLog で1行ずつ追記するので、
+//   別端末同士でログ全体を上書きし合わない。getLog / getStreamLog は管理者専用。
+//   ログ本文はScriptPropertiesの1値9KB制限を避けるため分割保存する
+//   （旧形式の STREAM_LOG 1キーも読み取り互換あり）。
 //
 // 1. 今使っているGASエディタのコードをこの内容で全置き換えする
 // 2. 下の設定行に、今のGASに書いてある値とツイキャスWebhook用の値を入れる
@@ -106,6 +111,222 @@ return ContentService
 .setMimeType(ContentService.MimeType.JAVASCRIPT);
 }
 
+
+// ---------- 配信ログ同期（GASを正本にする） ----------
+// STREAM_LOG_META: {sessionId,startTime,updatedAt,revision,state,endedAt,endedBy,eventIds}
+// ログ本文は encodeURIComponent 済み文字列を STREAM_LOG_0.. に分割保存する。
+// 旧形式の STREAM_LOG（1キー）だけがある場合はそれを読む。
+const LOG_CHUNK_SIZE = 7000;
+
+function readLogMeta_(props) {
+  try {
+    var raw = props.getProperty("STREAM_LOG_META");
+    if (raw) return JSON.parse(raw);
+  } catch (e) { /* 壊れていたら作り直す */ }
+  return null;
+}
+
+function writeLogMeta_(props, meta) {
+  props.setProperty("STREAM_LOG_META", JSON.stringify(meta));
+}
+
+function readStoredLogEncoded_(props) {
+  var count = parseInt(props.getProperty("STREAM_LOG_COUNT") || "0", 10) || 0;
+  if (count > 0) {
+    var out = "";
+    for (var i = 0; i < count; i++) {
+      var chunk = props.getProperty("STREAM_LOG_" + i);
+      if (chunk === null) return props.getProperty("STREAM_LOG") || "";
+      out += chunk;
+    }
+    return out;
+  }
+  return props.getProperty("STREAM_LOG") || "";
+}
+
+function writeStoredLogEncoded_(props, encoded) {
+  var oldCount = parseInt(props.getProperty("STREAM_LOG_COUNT") || "0", 10) || 0;
+  var count = Math.ceil(encoded.length / LOG_CHUNK_SIZE);
+  for (var i = 0; i < count; i++) {
+    props.setProperty("STREAM_LOG_" + i, encoded.slice(i * LOG_CHUNK_SIZE, (i + 1) * LOG_CHUNK_SIZE));
+  }
+  for (var j = count; j < oldCount; j++) props.deleteProperty("STREAM_LOG_" + j);
+  if (count > 0) props.setProperty("STREAM_LOG_COUNT", String(count));
+  else props.deleteProperty("STREAM_LOG_COUNT");
+  // 旧フロント互換: 収まる長さなら STREAM_LOG にも同じ内容を置く
+  if (encoded.length <= 8000) props.setProperty("STREAM_LOG", encoded);
+  else props.deleteProperty("STREAM_LOG");
+}
+
+function decodeLogSafe_(encoded) {
+  if (!encoded) return "";
+  try { return decodeURIComponent(encoded); } catch (e) { return encoded; }
+}
+
+// メタが無い旧データからでも同期できるよう、現在値からメタを合成する
+function ensureLogMeta_(props) {
+  var meta = readLogMeta_(props);
+  var external = props.getProperty("EXTERNAL_START_TIME");
+  if (meta && meta.sessionId) return meta;
+  var encoded = readStoredLogEncoded_(props);
+  meta = {
+    sessionId: external || (encoded ? "legacy" : ""),
+    startTime: external ? Number(external) : 0,
+    updatedAt: 0,
+    revision: 0,
+    state: external ? "running" : (encoded ? "stopped" : "idle"),
+    endedAt: 0,
+    endedBy: "",
+    eventIds: []
+  };
+  if (meta.sessionId) writeLogMeta_(props, meta);
+  return meta;
+}
+
+function publicLogState_(props, includeLog) {
+  var meta = ensureLogMeta_(props);
+  var external = props.getProperty("EXTERNAL_START_TIME");
+  var state = {
+    status: "success",
+    startTime: external || null,
+    sessionId: meta.sessionId || "",
+    sessionStartTime: meta.startTime || 0,
+    updatedAt: meta.updatedAt || 0,
+    revision: meta.revision || 0,
+    state: external ? "running" : (meta.state || "idle"),
+    endedAt: meta.endedAt || 0,
+    endedBy: meta.endedBy || "",
+    eventIds: meta.eventIds || []
+  };
+  if (includeLog) state.log = readStoredLogEncoded_(props);
+  return state;
+}
+
+function withLogLock_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { return fn(); } finally { lock.releaseLock(); }
+}
+
+// 配信開始。既に配信中なら同じセッションに合流し、開始時刻もログも変えない。
+function startStreamSession_(startMs, source) {
+  return withLogLock_(function () {
+    var props = PropertiesService.getScriptProperties();
+    var external = props.getProperty("EXTERNAL_START_TIME");
+    if (external) {
+      var meta = readLogMeta_(props);
+      if (!meta || meta.sessionId !== external) {
+        // ショートカット等で外部から開始された新しいセッション
+        writeStoredLogEncoded_(props, "");
+        meta = {
+          sessionId: external, startTime: Number(external), updatedAt: Date.now(),
+          revision: 1, state: "running", endedAt: 0, endedBy: "", eventIds: []
+        };
+        writeLogMeta_(props, meta);
+      }
+      var joined = publicLogState_(props, true);
+      joined.joined = true;
+      return joined;
+    }
+    var start = startMs && startMs > 0 ? startMs : Date.now();
+    props.setProperty("EXTERNAL_START_TIME", String(start));
+    writeStoredLogEncoded_(props, "");
+    writeLogMeta_(props, {
+      sessionId: String(start), startTime: start, updatedAt: Date.now(),
+      revision: 1, state: "running", endedAt: 0, endedBy: "", eventIds: []
+    });
+    var created = publicLogState_(props, true);
+    created.joined = false;
+    return created;
+  });
+}
+
+// 配信終了。ログは消さず、状態だけ stopped にする。
+function stopStreamSession_(source) {
+  return withLogLock_(function () {
+    var props = PropertiesService.getScriptProperties();
+    var external = props.getProperty("EXTERNAL_START_TIME");
+    var meta = ensureLogMeta_(props);
+    if (external) props.deleteProperty("EXTERNAL_START_TIME");
+    if (external || meta.state === "running") {
+      meta.state = "stopped";
+      meta.endedAt = Date.now();
+      meta.endedBy = source || "";
+      meta.updatedAt = Date.now();
+      meta.revision = (meta.revision || 0) + 1;
+      if (meta.sessionId) writeLogMeta_(props, meta);
+    }
+    var state = publicLogState_(props, true);
+    state.status = "cleared";
+    return state;
+  });
+}
+
+// 曲記録の追記。別端末同士でも全体上書きにならないよう1行だけ足す。
+function appendLogLine_(params) {
+  return withLogLock_(function () {
+    var props = PropertiesService.getScriptProperties();
+    var meta = ensureLogMeta_(props);
+    var sessionId = String(params.sessionId || "");
+    if (!meta.sessionId || (sessionId && sessionId !== meta.sessionId)) {
+      var conflict = publicLogState_(props, true);
+      conflict.status = "conflict";
+      return conflict;
+    }
+    var eventId = String(params.eventId || "");
+    if (eventId && (meta.eventIds || []).indexOf(eventId) !== -1) {
+      return publicLogState_(props, true); // 再送は二重に足さない
+    }
+    var line = decodeLogSafe_(params.line || "");
+    if (line) {
+      var text = decodeLogSafe_(readStoredLogEncoded_(props));
+      if (text && text.slice(-1) !== "\n") text += "\n";
+      text += line;
+      writeStoredLogEncoded_(props, encodeURIComponent(text));
+    }
+    meta.updatedAt = Date.now();
+    meta.revision = (meta.revision || 0) + 1;
+    if (eventId) {
+      meta.eventIds = (meta.eventIds || []).concat([eventId]).slice(-100);
+    }
+    writeLogMeta_(props, meta);
+    return publicLogState_(props, true);
+  });
+}
+
+// ログ全体の保存（互換用）。新しい revision を古い内容で上書きしない。
+function saveLogWhole_(params) {
+  return withLogLock_(function () {
+    var props = PropertiesService.getScriptProperties();
+    var meta = ensureLogMeta_(props);
+    var sessionId = String(params.sessionId || "");
+    if (sessionId && meta.sessionId && sessionId !== meta.sessionId) {
+      var conflict = publicLogState_(props, true);
+      conflict.status = "conflict";
+      return conflict;
+    }
+    var encoded = params.log || "";
+    var current = readStoredLogEncoded_(props);
+    if (params.expectedRevision !== undefined && params.expectedRevision !== "" &&
+        Number(params.expectedRevision) !== (meta.revision || 0) && encoded !== current) {
+      var stale = publicLogState_(props, true);
+      stale.status = "conflict";
+      return stale;
+    }
+    writeStoredLogEncoded_(props, encoded);
+    if (!meta.sessionId) {
+      var external = props.getProperty("EXTERNAL_START_TIME");
+      meta.sessionId = sessionId || external || "legacy";
+      meta.startTime = external ? Number(external) : (Number(meta.sessionId) || 0);
+    }
+    meta.state = props.getProperty("EXTERNAL_START_TIME") ? "running" : "stopped";
+    meta.updatedAt = Date.now();
+    meta.revision = (meta.revision || 0) + 1;
+    writeLogMeta_(props, meta);
+    return publicLogState_(props, true);
+  });
+}
+
 function doGet(e) {
 const action = e.parameter.action;
 const callback = e.parameter.callback;
@@ -115,7 +336,8 @@ const refresh = e.parameter.refresh === "true";
 
 const adminActions = [
 "verifyAuth", "addSong", "deleteRequest", "startFromExternal",
-"updateDate", "getRequests", "saveLog", "searchSongs"
+"updateDate", "getRequests", "saveLog", "searchSongs",
+"getLog", "getStreamLog", "appendLog"
 ];
 
 if (adminActions.indexOf(action)!== -1) {
@@ -125,18 +347,16 @@ return createResponse({ success: false, error: "認証エラー"}, callback);
 }
 
 if (action === "startFromExternal") {
-const now = new Date().getTime().toString();
-props.setProperty("EXTERNAL_START_TIME", now);
-return createResponse({ status: "success", startTime: now}, callback);
+return createResponse(startStreamSession_(0, e.parameter.source || "site"), callback);
 }
 
 if (action === "checkExternalStart") {
-return createResponse({ startTime: props.getProperty("EXTERNAL_START_TIME")}, callback);
+// リスナーも使うため、ログ本文は返さず開始時刻と同期メタだけ返す
+return createResponse(publicLogState_(props, false), callback);
 }
 
 if (action === "clearExternalStart") {
-props.deleteProperty("EXTERNAL_START_TIME");
-return createResponse({ status: "cleared"}, callback);
+return createResponse(stopStreamSession_(e.parameter.source || ""), callback);
 }
 
 let result;
@@ -165,11 +385,13 @@ else if (action === "searchSongs") {
 result = searchSongsViaItunes(e.parameter.term || e.parameter.q || "");
 }
 else if (action === "saveLog") {
-props.setProperty("STREAM_LOG", e.parameter.log || "");
-result = { status: "success"};
+result = saveLogWhole_(e.parameter);
 }
-else if (action === "getLog") {
-result = { log: props.getProperty("STREAM_LOG") || ""};
+else if (action === "appendLog") {
+result = appendLogLine_(e.parameter);
+}
+else if (action === "getLog" || action === "getStreamLog") {
+result = publicLogState_(props, true);
 }
 else result = { status: "error", message: "Invalid action"};
 } catch (err) {
@@ -633,20 +855,16 @@ function doPost(e) {
       if (expected !== bid && expected !== bscreen) return out({ status: "ignored", reason: "other user" });
     }
 
-    var props = PropertiesService.getScriptProperties();
     if (event === "livestart") {
-      // 既に開始済み（サイトのSTART等）なら開始時刻とログを上書きしない
-      if (!props.getProperty("EXTERNAL_START_TIME")) {
-        var created = body.movie && body.movie.created ? Number(body.movie.created) * 1000 : 0;
-        var startMs = created > 0 ? created : new Date().getTime();
-        props.setProperty("EXTERNAL_START_TIME", String(startMs));
-        props.deleteProperty("STREAM_LOG"); // 前回ログを持ち越さない
-      }
+      // 既に開始済み（サイトのSTART等）なら同じセッションに合流し、
+      // 開始時刻とログを上書きしない。新規開始なら前回ログを持ち越さない。
+      var created = body.movie && body.movie.created ? Number(body.movie.created) * 1000 : 0;
+      startStreamSession_(created > 0 ? created : 0, "webhook");
       return out({ status: "success", event: event });
     }
     if (event === "liveend") {
-      props.deleteProperty("EXTERNAL_START_TIME");
-      // STREAM_LOG は消さない（サイト側で保存・書き込みに使う）
+      // ログは消さない（サイト側で保存・書き込みに使う）
+      stopStreamSession_("webhook");
       return out({ status: "success", event: event });
     }
     return out({ status: "ignored", reason: "unknown event" });

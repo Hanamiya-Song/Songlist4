@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import './App.css';
+import { mergeServerLog, normalizeLogMeta, countLogLines } from './logSync.js';
 
 // ─── CONFIG ─────────────────────────────────────────────────────────────────
 const GAS_URL =
@@ -104,6 +105,29 @@ const loadDeviceMode = () => {
   } catch {
     return 'auto';
   }
+};
+
+// 配信ログ同期: GAS側が正本。ローカルには表示用コピーと、
+// まだサーバーへ届いていない追記行（pending）を残す。
+const loadLogMeta = () => {
+  try { return normalizeLogMeta(JSON.parse(localStorage.getItem('setlist_backup_meta') || 'null')); }
+  catch { return normalizeLogMeta(null); }
+};
+const loadPendingLogAppends = () => {
+  try {
+    const v = JSON.parse(localStorage.getItem('pending_log_appends') || '[]');
+    return Array.isArray(v) ? v.filter((x) => x && x.eventId && x.line) : [];
+  } catch { return []; }
+};
+const getDeviceId = () => {
+  try {
+    let id = localStorage.getItem('deviceId');
+    if (!id) {
+      id = `dev-${Date.now()}-${Math.floor(Math.random() * 999999)}`;
+      localStorage.setItem('deviceId', id);
+    }
+    return id;
+  } catch { return 'dev-unknown'; }
 };
 
 // クリップボードへコピー。navigator.clipboard が使えない/失敗した場合は
@@ -452,6 +476,10 @@ export default function App() {
   const obsIntentionalCloseRef = useRef(false);
   const obsConnectPromiseRef = useRef(null);
   const streamStartOffsetRef = useRef(0); // OBS経過時間にタイマーを合わせるための差分
+  const logMetaRef = useRef(loadLogMeta());
+  const pendingLogRef = useRef(loadPendingLogAppends());
+  const syncInFlightRef = useRef(false);
+  const deviceIdRef = useRef(getDeviceId());
   obsSettingsRef.current = obsSettings;
   isAdminRef.current = isAdmin;
   logTextRef.current = logText;
@@ -482,7 +510,7 @@ export default function App() {
   const callGAS = useCallback(async (params, loading = false, silent = false) => {
     params.password = localStorage.getItem('adminPassword') || '';
     if (loading) setIsLoading(true);
-    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests','saveLog','searchSongs'];
+    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests','saveLog','searchSongs','getLog','getStreamLog','appendLog'];
     if (adminActions.includes(params.action)) {
       params.password = localStorage.getItem('adminPassword') || '';
     }
@@ -527,21 +555,103 @@ export default function App() {
     }
   }, [showToast]);
 
+  // ローカル表示コピーとメタをまとめて保存する
+  const persistLogLocal = useCallback((text, meta, pending) => {
+    logTextRef.current = text;
+    setLogText(text);
+    if (meta) {
+      logMetaRef.current = normalizeLogMeta(meta);
+      try { localStorage.setItem('setlist_backup_meta', JSON.stringify(logMetaRef.current)); } catch { /* ignore */ }
+    }
+    if (pending) {
+      pendingLogRef.current = pending;
+      try { localStorage.setItem('pending_log_appends', JSON.stringify(pending)); } catch { /* ignore */ }
+    }
+    try {
+      if (text) localStorage.setItem('setlist_backup', text);
+      else localStorage.removeItem('setlist_backup');
+    } catch { /* ignore */ }
+    setSessionStats((prev) => ({ ...prev, count: countLogLines(text) }));
+  }, []);
+
+  // GAS応答（logはencodeURIComponent済み）をサーバーログとして取り込む。
+  // 古いセッション/revisionの応答や、自分の未送信行を消す上書きはしない。
+  const applyServerLogState = useCallback((res) => {
+    if (!res || res.error || typeof res.log !== 'string') return null;
+    let text = '';
+    try { text = decodeURIComponent(res.log); } catch { text = res.log; }
+    const merged = mergeServerLog({
+      localText: logTextRef.current || '',
+      localMeta: logMetaRef.current,
+      pending: pendingLogRef.current,
+      server: {
+        text,
+        meta: {
+          sessionId: res.sessionId,
+          startTime: res.sessionStartTime || res.startTime,
+          updatedAt: res.updatedAt,
+          revision: res.revision,
+          state: res.state,
+          endedAt: res.endedAt,
+          endedBy: res.endedBy,
+        },
+        eventIds: res.eventIds,
+      },
+    });
+    if (merged.adopted) persistLogLocal(merged.text, merged.meta, merged.pending);
+    return merged;
+  }, [persistLogLocal]);
+
+  const fetchServerLog = useCallback(async () => {
+    if (!isAdminRef.current) return null;
+    const res = await callGAS({ action: 'getStreamLog' }, false, true);
+    return applyServerLogState(res);
+  }, [callGAS, applyServerLogState]);
+
+  // 未送信の追記行をサーバーへ送る。失敗したらpendingに残して次回再送する。
+  const flushPendingLogAppends = useCallback(async () => {
+    let pending = [...pendingLogRef.current];
+    for (const item of [...pending]) {
+      const res = await callGAS({
+        action: 'appendLog',
+        sessionId: item.sessionId,
+        eventId: item.eventId,
+        line: encodeURIComponent(item.line),
+      }, false, true);
+      if (res && (res.status === 'success' || res.status === 'conflict')) {
+        pending = pending.filter((x) => x.eventId !== item.eventId);
+        pendingLogRef.current = pending;
+        try { localStorage.setItem('pending_log_appends', JSON.stringify(pending)); } catch { /* ignore */ }
+        applyServerLogState(res);
+      } else {
+        break; // 通信失敗時は残りを保持して復帰後に再送
+      }
+    }
+    return pendingLogRef.current.length === 0;
+  }, [callGAS, applyServerLogState]);
+
   const saveLogToGas = useCallback(async (text) => {
-    // GAS側 saveLog は STREAM_LOG にそのまま保存し、getLog 側で decodeURIComponent する
-    const res = await callGAS({ action: 'saveLog', log: encodeURIComponent(text || '') }, false, true);
+    // 互換用（全体保存）。revisionが古い場合はGAS側で競合として弾かれる。
+    const res = await callGAS({
+      action: 'saveLog',
+      log: encodeURIComponent(text || ''),
+      sessionId: logMetaRef.current.sessionId || '',
+      expectedRevision: logMetaRef.current.revision || 0,
+    }, false, true);
+    if (res && typeof res.log === 'string') applyServerLogState(res);
     return !!(res && res.status === 'success');
-  }, [callGAS]);
+  }, [callGAS, applyServerLogState]);
 
   // URLを貼る設定は不要。ツイキャストップを開き、Chrome拡張が
   // ログイン済みページ内のリンクを辿って最新の録画まで自動で進む。
   const buildTwitcastUrl = useCallback((finalLog) =>
     `https://twitcasting.tv/#hanamiya_log=${encodeURIComponent(finalLog || '')}&hanamiya_auto=1`, []);
 
-  // サイト側の配信開始。OBSが既に配信中なら obsDurationMs でタイマーを合わせる。
-  // ログのリセットは開始が成功してから（失敗時に前回ログを消さないため）。
+  // サイト側の配信開始。GAS側でセッションを作る（既に配信中なら合流）。
+  // 新規セッションのときだけログをリセットし、合流時はサーバーログを取り込む。
+  // OBSが既に配信中なら obsDurationMs でタイマーを合わせる。
   const startSiteStream = useCallback(async (obsDurationMs = 0) => {
-    const res = await callGAS({ action: 'startFromExternal' }, true);
+    const res = await callGAS({ action: 'startFromExternal', source: deviceIdRef.current }, true);
     if (!res?.startTime) { showToast('配信開始に失敗しました', 'error'); return false; }
     const serverStart = parseInt(res.startTime, 10);
     const effectiveStart = obsDurationMs > 0 ? Date.now() - obsDurationMs : serverStart;
@@ -550,33 +660,50 @@ export default function App() {
     setStartTime(effectiveStart);
     setIsRunning(true);
     isRunningRef.current = true;
-    setSessionStats({ count: 0, start: effectiveStart });
     setPendingTwitcastUrl('');
     setAskTwitcastLog(null);
     setLogCopyFailed(false);
-    // OBS配信の途中から合流した場合は既存ログを消さない
-    if (obsDurationMs < 60000) {
-      setLogText('');
-      logTextRef.current = '';
-      localStorage.removeItem('setlist_backup');
-      await saveLogToGas('');
+    if (res.joined) {
+      // 別端末が既に開始していたセッションに合流。ログは消さずに同期する。
+      applyServerLogState(res);
+      setSessionStats({ count: countLogLines(logTextRef.current), start: effectiveStart });
+      showToast('配信中のセッションに合流しました', 'success');
+    } else if (obsDurationMs >= 60000 && logTextRef.current) {
+      // OBS配信の途中から開始した場合は既存ログを消さず、新セッションへ移す
+      const meta = normalizeLogMeta({
+        sessionId: res.sessionId, startTime: res.sessionStartTime || serverStart,
+        updatedAt: res.updatedAt, revision: res.revision, state: 'running',
+      });
+      persistLogLocal(logTextRef.current, meta, []);
+      await saveLogToGas(logTextRef.current);
+      setSessionStats({ count: countLogLines(logTextRef.current), start: effectiveStart });
+      showToast('配信を開始しました！', 'success');
+    } else {
+      // 新規セッション: GAS側で既に空ログになっている
+      persistLogLocal('', {
+        sessionId: res.sessionId, startTime: res.sessionStartTime || serverStart,
+        updatedAt: res.updatedAt, revision: res.revision, state: 'running',
+      }, []);
+      setSessionStats({ count: 0, start: effectiveStart });
+      showToast('配信を開始しました！', 'success');
     }
-    showToast('配信を開始しました！', 'success');
     return true;
-  }, [callGAS, saveLogToGas, showToast]);
+  }, [callGAS, applyServerLogState, persistLogLocal, saveLogToGas, showToast]);
 
   // サイト側の配信終了。
-  // 順序が重要: ①最終ログを確保 → ②クリップボードコピー → ③GAS saveLog保存
-  // → ④clearExternalStart → ⑤タイマー停止 → ⑥ツイキャスへ書き込むか確認。
-  // ログ自体は画面に残し、次のSTARTでリセットする。
-  // ツイキャスは自動で開かず、「はい」を押したときだけ開く。
+  // 順序が重要: ①未送信行を送る → ②最新ログを取り込む → ③最終ログを確保
+  // → ④コピー → ⑤clearExternalStart → ⑥タイマー停止 → ⑦書き込み確認。
+  // ログ自体は全端末に残し、次のSTARTでリセットする。
   const stopSiteStream = useCallback(async () => {
+    await flushPendingLogAppends();
+    await fetchServerLog();
     const finalLog = logTextRef.current || '';
     let copied = false;
     if (finalLog) copied = await copyTextToClipboard(finalLog);
     setLogCopyFailed(!!finalLog && !copied);
-    const saved = await saveLogToGas(finalLog);
-    await callGAS({ action: 'clearExternalStart' });
+    const res = await callGAS({ action: 'clearExternalStart', source: deviceIdRef.current });
+    const saved = !!(res && (res.status === 'cleared' || res.status === 'success'));
+    if (saved) applyServerLogState(res);
     setIsRunning(false);
     isRunningRef.current = false;
     startTimeRef.current = null;
@@ -584,7 +711,11 @@ export default function App() {
     setStartTime(null);
     setTimerDisplay('00:00');
     // ログは消さない（コピー/画像保存/ツイキャス書き込みのため画面に残す）
-    if (finalLog) localStorage.setItem('setlist_backup', finalLog);
+    if (finalLog) {
+      logTextRef.current = finalLog;
+      setLogText(finalLog);
+      try { localStorage.setItem('setlist_backup', finalLog); } catch { /* ignore */ }
+    }
     showToast(
       saved
         ? (copied ? '配信を終了しました。ログをコピーして保存しました' : '配信を終了しました。ログを保存しました')
@@ -593,7 +724,7 @@ export default function App() {
     );
     if (finalLog.trim()) setAskTwitcastLog(finalLog);
     return true;
-  }, [callGAS, saveLogToGas, showToast]);
+  }, [callGAS, applyServerLogState, fetchServerLog, flushPendingLogAppends, showToast]);
 
   // 確認ダイアログで「はい」を押したとき: クリック処理の中でツイキャスを開く
   const confirmTwitcastWrite = useCallback(() => {
@@ -780,73 +911,69 @@ export default function App() {
 
   // ── sync / requests polling ────────────────────────────────────────────────
   const syncWithServer = useCallback(async () => {
-    if (isMutatingRef.current) return;
-    const res = await callGAS({ action: 'checkExternalStart' });
-    if (!res) return; // 通信失敗時は状態を変えない（誤って終了扱いにしない）
-    const serverStart = res?.startTime ? parseInt(res.startTime, 10) : null;
+    if (isMutatingRef.current || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    try {
+      const res = await callGAS({ action: 'checkExternalStart' }, false, true);
+      if (!res || res.error) return; // 通信失敗時は状態を変えない（誤って終了扱いにしない）
+      const serverStart = res?.startTime ? parseInt(res.startTime, 10) : null;
 
-    // 外部（ツイキャスWebhook／ショートカット／別端末）で配信が終わった場合。
-    // 配信者画面では通常のSTOPと同じ流れにする: ログ確保→コピー→saveLog→
-    // タイマー停止→書き込み確認（スマホではコピーしてツイキャスを開く確認）。
-    // ログは消えない。スマホ配信モードでもこの追随は行う（OBS追随とは別）。
-    if (!serverStart) {
-      if (isRunningRef.current || startTimeRef.current) {
-        if (isAdminRef.current && isRunningRef.current) {
-          isMutatingRef.current = true;
-          try { await stopSiteStream(); }
-          finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
-        } else {
-          isRunningRef.current = false;
-          startTimeRef.current = null;
-          streamStartOffsetRef.current = 0;
-          setIsRunning(false);
-          setStartTime(null);
-          setTimerDisplay('00:00');
+      // 未送信の追記行があれば先に送る（復帰時の同期）
+      if (isAdminRef.current && pendingLogRef.current.length > 0) {
+        await flushPendingLogAppends();
+      }
+
+      if (!serverStart) {
+        // 外部で配信が終わった／まだ始まっていない
+        if (isRunningRef.current || startTimeRef.current) {
+          const endedByOtherDevice = res.endedBy && res.endedBy !== deviceIdRef.current && res.endedBy !== 'webhook';
+          if (isAdminRef.current && isRunningRef.current && !endedByOtherDevice) {
+            // Webhook終了など、この端末で書き込み確認を出す流れ
+            isMutatingRef.current = true;
+            try { await stopSiteStream(); }
+            finally { setTimeout(() => { isMutatingRef.current = false; }, 2000); }
+          } else {
+            // 別端末でSTOPされた場合は、最新ログを取り込んでタイマーだけ止める
+            if (isAdminRef.current) await fetchServerLog();
+            isRunningRef.current = false;
+            startTimeRef.current = null;
+            streamStartOffsetRef.current = 0;
+            setIsRunning(false);
+            setStartTime(null);
+            setTimerDisplay('00:00');
+          }
+        } else if (isAdminRef.current) {
+          // STOP後・未開始でも、別端末の最終ログを表示に反映する
+          await fetchServerLog();
+        }
+        return;
+      }
+
+      // 配信中: タイマーをサーバー開始時刻に揃える
+      const wasRunning = isRunningRef.current;
+      const effectiveStart = serverStart + streamStartOffsetRef.current;
+      if (startTimeRef.current !== effectiveStart) {
+        startTimeRef.current = effectiveStart;
+        setStartTime(effectiveStart);
+      }
+      if (!wasRunning) {
+        isRunningRef.current = true;
+        setIsRunning(true);
+        if (isAdminRef.current) {
+          setPendingTwitcastUrl('');
+          setAskTwitcastLog(null);
+          setLogCopyFailed(false);
+          setSessionStats((prev) => ({ ...prev, start: effectiveStart }));
+          showToast('配信開始を検知しました。タイマーとログを開始します', 'success');
         }
       }
-      return;
+      // 配信者画面ではサーバーログを定期的に取り込む（別端末の記録を反映）。
+      // 新規セッションなら空ログが返るので、前回ログもここでリセットされる。
+      if (isAdminRef.current) await fetchServerLog();
+    } finally {
+      syncInFlightRef.current = false;
     }
-
-    // 外部で配信が始まった場合（Webhook検知など）。配信者画面では
-    // タイマーとログを自動で始める。開始直後（2分以内）の検知なら
-    // 前回のログをリセットし、途中から開いた場合は既存ログを消さない。
-    const wasRunning = isRunningRef.current;
-    const effectiveStart = serverStart + streamStartOffsetRef.current;
-    if (startTimeRef.current !== effectiveStart) {
-      startTimeRef.current = effectiveStart;
-      setStartTime(effectiveStart);
-    }
-    if (!wasRunning) {
-      isRunningRef.current = true;
-      setIsRunning(true);
-      if (isAdminRef.current) {
-        setPendingTwitcastUrl('');
-        setAskTwitcastLog(null);
-        setLogCopyFailed(false);
-        setSessionStats({ count: 0, start: effectiveStart });
-        if (Date.now() - serverStart < 120000) {
-          setLogText('');
-          logTextRef.current = '';
-          localStorage.removeItem('setlist_backup');
-          saveLogToGas('');
-        }
-        showToast('配信開始を検知しました。タイマーとログを開始します', 'success');
-      }
-    }
-
-    // 配信中かつサーバーにログがある時だけ同期（空文字で上書きしない）
-    const logRes = await callGAS({ action: 'getLog' });
-    if (logRes && logRes.log) {
-      try {
-        const decoded = decodeURIComponent(logRes.log);
-        if (decoded && decoded !== logTextRef.current) {
-          setLogText(decoded);
-          logTextRef.current = decoded;
-          localStorage.setItem('setlist_backup', decoded);
-        }
-      } catch { /* ignore */ }
-    }
-  }, [callGAS, saveLogToGas, showToast, stopSiteStream]);
+  }, [callGAS, fetchServerLog, flushPendingLogAppends, showToast, stopSiteStream]);
 
   const checkRequests = useCallback(async () => {
     const reqs = await callGAS({ action: 'getRequests' });
@@ -1124,19 +1251,21 @@ export default function App() {
 
   const executeSing = async () => {
     if (!isRunning) { showToast('先にSTARTを押してください', 'error'); return; }
-    
+
     isMutatingRef.current = true; // ロック開始
-    
+
     const line = `${timerDisplay}  ${selectedSong.name || '無名'}\n`;
+    const sessionId = logMetaRef.current.sessionId || String(startTimeRef.current || '');
+    const eventId = `${deviceIdRef.current}-${Date.now()}-${Math.floor(Math.random() * 999999)}`;
+    const pending = [...pendingLogRef.current, { eventId, line, sessionId }];
     const next = (logTextRef.current || '') + line;
-    setLogText(next);
-    logTextRef.current = next;
-    localStorage.setItem('setlist_backup', next);
-    setSessionStats((p) => ({ ...p, count: p.count + 1 }));
+    // 先に画面とローカルへ反映し、pendingとして残す（通信失敗でも消えない）
+    persistLogLocal(next, logMetaRef.current, pending);
     showToast(`♪ ${selectedSong.name} を記録しました`, 'success');
-  
+
     try {
-      await saveLogToGas(next);
+      // ログ全体ではなく1行だけ追記する（別端末の記録を上書きしない）
+      await flushPendingLogAppends();
       if (selectedSong.id) {
         await callGAS({ action: 'updateDate', id: selectedSong.id });
         setSongs((prev) => prev.map((s) => s.id === selectedSong.id ? { ...s, lastSung: new Date().toISOString().slice(0, 10) } : s));
@@ -1146,7 +1275,6 @@ export default function App() {
         checkRequests();
       }
     } finally {
-      // 通信が完了するまで少し待ってからロックを外すとより安全です
       setTimeout(() => { isMutatingRef.current = false; }, 1000);
       closeModal(null);
     }
