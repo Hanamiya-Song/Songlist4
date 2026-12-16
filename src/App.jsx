@@ -457,7 +457,7 @@ export default function App() {
     try { localStorage.setItem('deviceMode', mode); } catch { /* ignore */ }
   }, []);
 
-  // 「ログをコピー」ボタン用。成功/失敗をトーストで知らせる。
+  // ログ欄のコピーボタン用。成功/失敗をトーストで知らせる。
   const copyLogManually = useCallback(async () => {
     const text = logTextRef.current || '';
     if (!text.trim()) { showToast('コピーするログがありません', 'error'); return; }
@@ -558,7 +558,7 @@ export default function App() {
           showToast('ログをコピーしました。ツイキャスの概要欄に貼ってください', 'success');
         } else {
           setLogCopyFailed(true);
-          showToast('コピーできませんでした。戻って「ログをコピー」ボタンでコピーしてください', 'error');
+          showToast('コピーできませんでした。戻ってログ欄のコピーボタンでコピーしてください', 'error');
         }
       });
       return;
@@ -1377,14 +1377,6 @@ export default function App() {
                   : '未接続'}
               </div>
             )}
-            {logText.trim() && (
-              <button
-                className={`admin-stream-btn admin-stream-btn--copy ${logCopyFailed ? 'admin-stream-btn--copy-alert' : ''}`}
-                onClick={copyLogManually}
-              >
-                <Icon.Copy /> ログをコピー
-              </button>
-            )}
             {pendingTwitcastUrl && (
               <button
                 className="admin-stream-btn admin-stream-btn--twitcast"
@@ -1552,7 +1544,7 @@ export default function App() {
               <div className="panel__header">
                 <span className="panel__title">配信ログ</span>
                 <div className="panel__actions">
-                  <button className="icon-btn" title="コピー" onClick={copyLogManually}><Icon.Copy /></button>
+                  <button className={`icon-btn ${logCopyFailed ? 'icon-btn--danger' : ''}`} title="コピー" onClick={copyLogManually}><Icon.Copy /></button>
                   <button className="icon-btn" title="画像保存" onClick={downloadSetlistImage}><Icon.Img /></button>
                   <button className="icon-btn" title="ランダム20選" onClick={() => setRandom20(fyShuffle(songs).slice(0, 20))}><Icon.Shuffle /></button>
                 </div>
@@ -1563,13 +1555,6 @@ export default function App() {
                 readOnly
                 placeholder="START を押すとここにログが溜まります"
               />
-              <button
-                className={`admin-stream-btn admin-stream-btn--copy ${logCopyFailed ? 'admin-stream-btn--copy-alert' : ''}`}
-                onClick={copyLogManually}
-                disabled={!logText.trim()}
-              >
-                <Icon.Copy /> ログをコピー
-              </button>
             </div>
 
             {/* Sync */}

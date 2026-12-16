@@ -1411,9 +1411,6 @@ select.text-input { cursor: pointer; }
 /* OBS連携・ツイキャス設定 */
 .obs-status-line { margin-top: 8px; font-size: 12px; color: var(--text-muted); text-align: center; }
 .admin-stream-btn--twitcast { margin-top: 8px; background: var(--teal); }
-.admin-stream-btn--copy { margin-top: 8px; padding: 15px 16px; background: var(--teal); }
-.admin-stream-btn--copy:disabled { opacity: 0.45; cursor: not-allowed; }
-.admin-stream-btn--copy-alert { background: var(--red); }
 .obs-settings { padding-bottom: 14px; }
 .obs-settings__row { display: flex; gap: 8px; align-items: flex-start; padding: 8px 20px 4px; font-size: 13px; color: var(--text); cursor: pointer; }
 .obs-settings__status { padding: 4px 20px 8px; font-size: 12px; color: var(--amber); }
