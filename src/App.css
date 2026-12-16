@@ -933,23 +933,35 @@ a { color: inherit; }
 
 .side-menu {
   position: fixed;
-  top: 0; right: -280px;
+  top: 0; bottom: 0; right: -280px;
   width: 280px;
+  max-width: 85vw;
   height: 100%;
   height: 100dvh;
   background: var(--bg-2);
   border-left: 1px solid var(--border);
   z-index: 400;
   transition: right 0.3s cubic-bezier(0.4,0,0.2,1);
-  display: flex;
-  flex-direction: column;
+  /* メニュー全体をスクロール領域にする。
+     内側の flex 子要素だけをスクロールさせる形は、スマホ（特にiOS Safari）で
+     タッチスクロールが効かないことがあるため、確実な構造を優先する。 */
+  display: block;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
 }
 .side-menu.open { right: 0; }
 
 .side-menu__header {
   display: flex;
-  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-2);
   align-items: center;
   justify-content: space-between;
   padding: 18px 20px;
@@ -962,20 +974,13 @@ a { color: inherit; }
   color: var(--amber);
 }
 
-/* min-height:0 がないと flex の最小高さで中身が画面より高くなり、
-   overflow-y:auto が効かずスマホでスクロールできなくなる */
+/* スクロールは親の .side-menu 全体で行う。中身は通常フローで並べる。 */
 .side-menu__body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+  display: block;
   padding: 12px 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
-.side-menu__body > * { flex-shrink: 0; }
-.side-menu__footer { flex-shrink: 0; padding: 12px 0; border-top: 1px solid var(--border); }
+.side-menu__footer { padding: 12px 0; border-top: 1px solid var(--border); }
 
 .menu-link {
   display: flex;
