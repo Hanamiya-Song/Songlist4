@@ -306,7 +306,9 @@ export default function App() {
   const [songSearchQuery, setSongSearchQuery]     = useState('');
   const [songSearchResults, setSongSearchResults] = useState([]);
   const [songSearchState, setSongSearchState]     = useState('idle'); // idle|loading|done|error
+  const [songSearchRetry, setSongSearchRetry]     = useState(0); // 「もう一度検索」で増やす
   const songSearchSeqRef = useRef(0);
+  const songSearchRouteRef = useRef(null); // 一度成功した経路(fetch|jsonp|gas)を覚えて次から優先する
 
   const [setlist, setSetlist]       = useState(() => { try { return JSON.parse(localStorage.getItem('planned_setlist') || '[]'); } catch { return []; } });
   const [currentView, setCurrentView] = useState('music');
@@ -329,7 +331,12 @@ export default function App() {
   const [sessionStats, setSessionStats] = useState({ count: 0, start: null }); // sung this session
 
 
-  // 曲追加の検索連携: 入力停止から約500msでiTunes Search APIをJSONPで呼ぶ。
+  // 曲追加の検索連携: 入力停止から約500msでiTunes Search APIを呼ぶ。
+  // スマホのブラウザではJSONP(scriptタグ)が弾かれて失敗することがあるため、
+  // fetch → JSONP → GAS中継(searchSongs) の順にフォールバックする。
+  // GAS通信はスマホでも動いているので、GAS中継が最後の砦になる
+  // (GAS貼り替え前は旧GASが Invalid action を返すので、その場合は失敗表示)。
+  // 一度成功した経路は覚えて、次回からはそれを先に試す。
   // 約20回/分の制限に配慮し、2文字未満では呼ばない。
   useEffect(() => {
     if (activeModal !== 'addSong') return undefined;
@@ -342,13 +349,62 @@ export default function App() {
     const seq = ++songSearchSeqRef.current;
     const timer = setTimeout(async () => {
       setSongSearchState('loading');
+      const params = new URLSearchParams({
+        term: q, country: 'JP', lang: 'ja_jp', media: 'music', entity: 'song', limit: '15',
+      });
+      const itunesUrl = `https://itunes.apple.com/search?${params}`;
+      const routes = {
+        fetch: async () => {
+          const ctrl = new AbortController();
+          const abortTimer = setTimeout(() => ctrl.abort(), 6000);
+          try {
+            const res = await fetch(itunesUrl, { signal: ctrl.signal });
+            if (!res.ok) throw new Error(`http ${res.status}`);
+            return await res.json();
+          } finally {
+            clearTimeout(abortTimer);
+          }
+        },
+        jsonp: () => fetchJSONP(itunesUrl, 6000),
+        gas: async () => {
+          const gasParams = new URLSearchParams({
+            action: 'searchSongs',
+            term: q,
+            password: localStorage.getItem('adminPassword') || '',
+          });
+          const data = await fetchJSONP(`${GAS_URL}?${gasParams}`, 15000);
+          if (!data || !Array.isArray(data.results)) {
+            throw new Error((data && (data.message || data.error)) || 'gas search failed');
+          }
+          return data;
+        },
+      };
+      const preferred = songSearchRouteRef.current;
+      const order = preferred
+        ? [preferred, ...['fetch', 'jsonp', 'gas'].filter((r) => r !== preferred)]
+        : ['fetch', 'jsonp', 'gas'];
+      let data = null;
+      for (const route of order) {
+        if (songSearchSeqRef.current !== seq) return; // 古い検索は捨てる
+        try {
+          const got = await routes[route]();
+          if (got && Array.isArray(got.results)) {
+            data = got;
+            songSearchRouteRef.current = route;
+            break;
+          }
+        } catch {
+          // 次の経路へフォールバック
+        }
+      }
+      if (songSearchSeqRef.current !== seq) return;
+      if (!data) {
+        setSongSearchResults([]);
+        setSongSearchState('error');
+        return;
+      }
       try {
-        const params = new URLSearchParams({
-          term: q, country: 'JP', lang: 'ja_jp', media: 'music', entity: 'song', limit: '15',
-        });
-        const data = await fetchJSONP(`https://itunes.apple.com/search?${params}`, 10000);
-        if (songSearchSeqRef.current !== seq) return; // 古い検索結果は捨てる
-        const rows = Array.isArray(data?.results) ? data.results : [];
+        const rows = data.results;
         // 同一曲名＋同一アーティストの複数版（シングル/アルバム等）は1行に集約
         const byKey = new Map();
         rows.forEach((r) => {
@@ -366,7 +422,7 @@ export default function App() {
       }
     }, 500);
     return () => clearTimeout(timer);
-  }, [songSearchQuery, activeModal]);
+  }, [songSearchQuery, activeModal, songSearchRetry]);
 
   // timer
   const [isRunning, setIsRunning]   = useState(false);
@@ -426,7 +482,7 @@ export default function App() {
   const callGAS = useCallback(async (params, loading = false, silent = false) => {
     params.password = localStorage.getItem('adminPassword') || '';
     if (loading) setIsLoading(true);
-    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests','saveLog'];
+    const adminActions = ['verifyAuth','addSong','deleteRequest','startFromExternal','clearExternalStart','updateDate','getRequests','saveLog','searchSongs'];
     if (adminActions.includes(params.action)) {
       params.password = localStorage.getItem('adminPassword') || '';
     }
@@ -1925,7 +1981,16 @@ export default function App() {
           />
           {songSearchState === 'loading' && <p className="song-search-note">検索中…</p>}
           {songSearchState === 'error' && (
-            <p className="song-search-note">検索に失敗しました。下の欄に手入力してください。</p>
+            <p className="song-search-note">
+              検索に失敗しました。下の欄に手入力してください。
+              <button
+                type="button"
+                className="song-search-retry"
+                onClick={() => setSongSearchRetry((n) => n + 1)}
+              >
+                もう一度検索
+              </button>
+            </p>
           )}
           {songSearchState === 'done' && songSearchResults.length === 0 && (
             <p className="song-search-note">見つかりませんでした。下の欄に手入力してください。</p>

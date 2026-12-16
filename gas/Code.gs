@@ -22,6 +22,9 @@
 //   U-FRET／ChordWiki／リンネのコードブックの曲ページを探し、
 //   見つからなければ検索ページ等へのリンクを保存するので、
 //   追加した曲には必ず3つともリンクが付く。取得に失敗しても曲追加は成功する。
+// ・曲追加の検索（iTunes Search API）を中継する searchSongs を追加。
+//   スマホのブラウザではJSONP(scriptタグ)が弾かれて検索が失敗することがあるため、
+//   フロントは fetch → JSONP → このGAS中継 の順にフォールバックする。
 //
 // 1. 今使っているGASエディタのコードをこの内容で全置き換えする
 // 2. 下の設定行に、今のGASに書いてある値とツイキャスWebhook用の値を入れる
@@ -112,7 +115,7 @@ const refresh = e.parameter.refresh === "true";
 
 const adminActions = [
 "verifyAuth", "addSong", "deleteRequest", "startFromExternal",
-"updateDate", "getRequests", "saveLog"
+"updateDate", "getRequests", "saveLog", "searchSongs"
 ];
 
 if (adminActions.indexOf(action)!== -1) {
@@ -158,6 +161,9 @@ result = { status: "success"};
 else if (action === "addSong") {
 result = addSongToNotion(e.parameter.name, e.parameter.artist, e.parameter.status, e.parameter.type);
 }
+else if (action === "searchSongs") {
+result = searchSongsViaItunes(e.parameter.term || e.parameter.q || "");
+}
 else if (action === "saveLog") {
 props.setProperty("STREAM_LOG", e.parameter.log || "");
 result = { status: "success"};
@@ -171,6 +177,37 @@ result = { status: "error", message: err.toString()};
 }
 
 return createResponse(result, e.parameter.callback);
+}
+
+// ---------- 曲検索の中継 (iTunes Search API) ----------
+// スマホのブラウザでJSONPが弾かれる場合のフォールバック。
+// 管理者専用アクション (adminActions) なので、パスワードが合わないと呼ばれない。
+function searchSongsViaItunes(term) {
+var q = String(term || "").trim();
+if (q.length < 2) return { resultCount: 0, results: [] };
+var url = "https://itunes.apple.com/search"
++ "?term=" + encodeURIComponent(q)
++ "&country=JP&lang=ja_jp&media=music&entity=song&limit=15";
+var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+var code = res.getResponseCode();
+if (code !== 200) {
+throw new Error("iTunes検索に失敗しました (HTTP " + code + ")");
+}
+var data = JSON.parse(res.getContentText());
+var rows = (data && data.results) || [];
+// フロントで使う項目だけに絞って返す (応答を小さくする)
+var results = rows.map(function (r) {
+return {
+trackId: r.trackId,
+trackName: r.trackName,
+artistName: r.artistName,
+collectionName: r.collectionName,
+releaseDate: r.releaseDate,
+artworkUrl100: r.artworkUrl100,
+trackViewUrl: r.trackViewUrl
+};
+});
+return { resultCount: results.length, results: results };
 }
 
 // ---------- リクエスト ----------
