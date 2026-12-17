@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import './App.css';
 import { mergeServerLog, normalizeLogMeta, countLogLines } from './logSync.js';
 
@@ -350,6 +351,7 @@ export default function App() {
   const [popularity, setPopularity] = useState([]);
   const [popularityLoaded, setPopularityLoaded] = useState(false);
   const [popularExpanded, setPopularExpanded] = useState(false); // 人気TOP10: 初期はトップ3のみ、「すべて見る」で展開
+  const [popularSectionOpen, setPopularSectionOpen] = useState(true); // 人気リクエスト欄自体の開閉（スマホで畳める）
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [random20, setRandom20]     = useState([]);
   const [logText, setLogText]       = useState(() => localStorage.getItem('setlist_backup') || '');
@@ -1532,7 +1534,7 @@ export default function App() {
                 <Icon.Bell />
               </button>
             )}
-            <button className="icon-btn" onClick={() => { setPopularExpanded(false); setObsSettingsOpen(false); setIsMenuOpen(true); }} aria-label="メニュー">
+            <button className="icon-btn" onClick={() => { setPopularExpanded(false); setPopularSectionOpen(true); setObsSettingsOpen(false); setIsMenuOpen(true); }} aria-label="メニュー">
               <Icon.Menu />
             </button>
           </div>
@@ -1795,7 +1797,10 @@ export default function App() {
         </button>
       )}
 
-      {/* ── Side menu ── */}
+      {/* ── Side menu ──
+          iOS Safariでは fixed＋overflow:hidden の .app の中にある要素の
+          タッチスクロールが効かないことがあるため、body直下にポータルで出す */}
+      {createPortal(<>
       {isMenuOpen && <div className="overlay" onClick={() => setIsMenuOpen(false)} />}
       <aside className={`side-menu ${isMenuOpen ? 'open' : ''}`}>
         <div className="side-menu__header">
@@ -1898,6 +1903,7 @@ export default function App() {
               </>)}
             </div>
           )}
+          <div className="menu-sns">
           <a href="https://x.com/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
             <Icon.Twitter /> X (Twitter)
           </a>
@@ -1907,8 +1913,18 @@ export default function App() {
           <a href="https://twitcasting.tv/0nomiya" target="_blank" rel="noopener noreferrer" className="menu-link" onClick={() => setIsMenuOpen(false)}>
             <Icon.TwitCas /> ツイキャス
           </a>
+          </div>
           <div className="menu-section">
-            <span className="menu-section__title">人気リクエスト TOP10</span>
+            <button
+              type="button"
+              className="menu-section__toggle"
+              onClick={() => setPopularSectionOpen((v) => !v)}
+              aria-expanded={popularSectionOpen}
+            >
+              <span className="menu-section__title">人気リクエスト TOP10</span>
+              <span className="menu-section__arrow">{popularSectionOpen ? '▲' : '▼'}</span>
+            </button>
+            {popularSectionOpen && (<>
             <p className="popular-note">今後のリクエストから集計しています</p>
             {!popularityLoaded ? (
               <p className="empty-inline popular-empty">読み込み中…</p>
@@ -1943,6 +1959,7 @@ export default function App() {
                 )}
               </>
             )}
+            </>)}
           </div>
         </div>
         <div className="side-menu__footer">
@@ -1954,6 +1971,7 @@ export default function App() {
           </button>
         </div>
       </aside>
+      </>, document.body)}
 
       {/* ══════════════════════════════════════════════════════════════════════
           MODALS

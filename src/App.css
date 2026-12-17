@@ -942,15 +942,11 @@ a { color: inherit; }
   border-left: 1px solid var(--border);
   z-index: 400;
   transition: right 0.3s cubic-bezier(0.4,0,0.2,1);
-  /* メニュー全体をスクロール領域にする。
-     内側の flex 子要素だけをスクロールさせる形は、スマホ（特にiOS Safari）で
-     タッチスクロールが効かないことがあるため、確実な構造を優先する。 */
-  display: block;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  touch-action: pan-y;
+  /* body直下にポータルで出し、ヘッダー／フッターを除いた中身だけを
+     スクロール領域にする（iOS Safariのタッチスクロール対策） */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
 }
@@ -958,9 +954,7 @@ a { color: inherit; }
 
 .side-menu__header {
   display: flex;
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  flex-shrink: 0;
   background: var(--bg-2);
   align-items: center;
   justify-content: space-between;
@@ -974,29 +968,22 @@ a { color: inherit; }
   color: var(--amber);
 }
 
-/* スクロールは親の .side-menu 全体で行う。中身は通常フローで並べる。 */
+/* 中身だけがスクロールする領域（高さは100dvhからヘッダー／フッターを除いた分） */
 .side-menu__body {
-  display: block;
-  padding: 12px 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   touch-action: pan-y;
+  padding: 12px 0;
 }
-.side-menu__footer { padding: 12px 0; border-top: 1px solid var(--border); }
-
-.menu-link {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 20px;
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  font-size: 14px;
-  font-family: var(--font-body);
-  text-decoration: none;
-  cursor: pointer;
-  width: 100%;
-  text-align: left;
-}
+.side-menu__body > * { flex-shrink: 0; }
+.side-menu__footer { flex-shrink: 0; padding: 12px 0; border-top: 1px solid var(--border); }
+/* 入力欄の上からスワイプしてもメニューがスクロールできるように */
+.side-menu input, .side-menu select, .side-menu textarea { touch-action: pan-y; }
+.menu-sns { border-bottom: 1px solid var(--border); }
 .menu-link svg { width: 18px; height: 18px; flex-shrink: 0; }
 .menu-link:hover { background: var(--bg-3); color: var(--text); }
 
@@ -1485,4 +1472,31 @@ select.text-input { cursor: pointer; }
 .song-search-store {
   flex-shrink: 0; align-self: center; font-size: 10px; font-weight: 700;
   color: var(--accent-bright); text-decoration: none; padding: 6px 4px;
+}
+
+
+/* ── スマホ: ハンバーガーメニューをコンパクトに ── */
+@media (max-width: 640px) {
+  .side-menu { width: 272px; }
+  .side-menu__header { padding: 10px 16px; }
+  .side-menu__title { font-size: 17px; }
+  .side-menu__body { padding: 4px 0; }
+  .side-menu__footer { padding: 4px 0; }
+  .menu-link { padding: 10px 16px; gap: 10px; font-size: 13px; }
+  .menu-section { padding: 2px 0 6px; }
+  .menu-section__title { padding: 8px 16px 2px; font-size: 14px; }
+  .menu-section__arrow { padding-right: 16px; }
+  .menu-section .popular-note { padding: 0 16px; }
+  .menu-section .popular-list { padding: 2px 8px 4px; }
+  .popular-item { padding: 5px 8px; }
+  .popular-more-btn { margin: 2px 12px 6px; padding: 7px 12px; }
+  .obs-settings { padding-bottom: 8px; }
+  .obs-settings__label { padding: 4px 16px 0; }
+  .obs-settings__row { padding: 6px 16px 2px; }
+  .obs-settings__status { padding: 2px 16px 6px; }
+  .obs-settings__note { padding: 4px 16px 0; }
+  /* SNSリンクは横並び */
+  .menu-sns { display: flex; }
+  .menu-sns .menu-link { flex: 1; width: auto; justify-content: center; gap: 6px; padding: 10px 4px; font-size: 11px; white-space: nowrap; }
+  .menu-sns .menu-link svg { width: 15px; height: 15px; }
 }
